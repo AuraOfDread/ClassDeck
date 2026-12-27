@@ -3,7 +3,7 @@ import { File } from 'expo-file-system';
 import { Platform } from 'react-native';
 
 import { removeCachedMaterial } from '@/lib/fileCache';
-import { guessMimeType, sanitizeFileName } from '@/lib/format';
+import { guessMimeType, MATERIAL_CATEGORIES, sanitizeFileName } from '@/lib/format';
 import { supabase } from '@/lib/supabase';
 import type { Material, MaterialCategory } from '@/types/database';
 
@@ -137,7 +137,71 @@ export async function uploadMaterial({
     throw new Error(`Failed to save material record: ${insertError.message}`);
   }
 
-  return insertedRow as Material;
+  const inserted = insertedRow as Material;
+
+  // Automatically create a batch-targeted notification; never fail the upload if this errors.
+  try {
+    const { data: subjectRow } = await supabase
+      .from('subjects')
+      .select('code, name, year_id, batch_id')
+      .eq('id', subjectId)
+      .maybeSingle();
+
+    if (subjectRow) {
+      const categoryLabel =
+        MATERIAL_CATEGORIES.find((c) => c.value === category)?.label ?? 'Material';
+
+      await supabase.from('notifications').insert({
+        title: `New ${categoryLabel} in ${subjectRow.code}`,
+        body: `${inserted.title} was uploaded for ${subjectRow.name}`,
+        year_id: subjectRow.year_id,
+        batch_id: subjectRow.batch_id,
+        subject_id: subjectId,
+        material_id: inserted.id,
+        created_by: uploadedBy,
+      });
+    }
+  } catch {
+    // Notification creation is best-effort so uploads always succeed cleanly.
+  }
+
+  return inserted;
+}
+
+export interface UpdateMaterialMetadataInput {
+  id: string;
+  title: string;
+  description?: string | null;
+  category: MaterialCategory;
+  unitNumber?: number | null;
+}
+
+export async function updateMaterialMetadata({
+  id,
+  title,
+  description,
+  category,
+  unitNumber,
+}: UpdateMaterialMetadataInput): Promise<Material> {
+  const { data, error } = await supabase
+    .from('materials')
+    .update({
+      title: title.trim(),
+      description: description?.trim() ? description.trim() : null,
+      category,
+      unit_number: unitNumber ?? null,
+    })
+    .eq('id', id)
+    .select(
+      'id, subject_id, uploaded_by, title, description, category, unit_number, file_url, file_path, file_name, file_type, file_size_bytes, download_count, created_at'
+    )
+    .single();
+
+  if (error) {
+    throw new Error(`Failed to update material: ${error.message}`);
+  }
+
+  return data as Material;
 }
 
 export async function deleteMaterial(

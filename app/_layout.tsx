@@ -20,6 +20,7 @@ import { useColorScheme } from '@/components/useColorScheme';
 import Colors from '@/constants/Colors';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
 import { BookmarksProvider } from '@/context/BookmarksContext';
+import { NotificationsProvider } from '@/context/NotificationsContext';
 import { isProfileComplete } from '@/lib/profile';
 
 export {
@@ -51,7 +52,9 @@ export default function RootLayout() {
   return (
     <AuthProvider>
       <BookmarksProvider>
-        <RootLayoutNav />
+        <NotificationsProvider>
+          <RootLayoutNav />
+        </NotificationsProvider>
       </BookmarksProvider>
     </AuthProvider>
   );
@@ -128,6 +131,17 @@ function RootLayoutNav() {
           options={{
             headerShown: true,
             title: 'Subject',
+            headerStyle: { backgroundColor: palette.surface },
+            headerTintColor: palette.text,
+            headerShadowVisible: false,
+            headerBackButtonDisplayMode: 'minimal',
+          }}
+        />
+        <Stack.Screen
+          name="notifications"
+          options={{
+            headerShown: true,
+            title: 'Notifications',
             headerStyle: { backgroundColor: palette.surface },
             headerTintColor: palette.text,
             headerShadowVisible: false,

@@ -4,6 +4,8 @@ import { useFocusEffect, useRouter, type Href } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
+  Modal,
   Platform,
   Pressable,
   RefreshControl,
@@ -24,6 +26,7 @@ import {
 import { MaterialCard } from '@/components/MaterialCard';
 import { useAuth } from '@/context/AuthContext';
 import { useBookmarks } from '@/context/BookmarksContext';
+import { useNotifications } from '@/context/NotificationsContext';
 import { getCachedMaterialIds, openOrDownloadMaterial } from '@/lib/fileCache';
 import {
   MATERIAL_CATEGORIES,
@@ -35,6 +38,7 @@ import {
 import {
   ALLOWED_DOCUMENT_MIME_TYPES,
   deleteMaterial,
+  updateMaterialMetadata,
   uploadMaterial,
 } from '@/lib/materials';
 import { supabase } from '@/lib/supabase';
@@ -53,6 +57,7 @@ export default function UploadScreen() {
   const router = useRouter();
   const { profile } = useAuth();
   const { isBookmarked, togglingIds, toggleBookmark } = useBookmarks();
+  const { refreshUnreadCount } = useNotifications();
 
   const role = profile?.role ?? 'student';
   const canUpload = role === 'faculty' || role === 'admin';
@@ -96,6 +101,15 @@ export default function UploadScreen() {
   const [cachedIds, setCachedIds] = useState<Set<string>>(() => new Set());
   const [openingId, setOpeningId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  // Edit material modal state
+  const [editingMaterial, setEditingMaterial] = useState<MaterialWithSubject | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editDescription, setEditDescription] = useState('');
+  const [editCategory, setEditCategory] = useState<MaterialCategory>('notes');
+  const [editUnitText, setEditUnitText] = useState('');
+  const [editError, setEditError] = useState<string | null>(null);
+  const [savingEdit, setSavingEdit] = useState(false);
 
   const loadYears = useCallback(async () => {
     if (!canUpload) {
@@ -312,7 +326,7 @@ export default function UploadScreen() {
       setDescription('');
       setUnitText('');
       setPickedAsset(null);
-      await loadMyUploads(false);
+      await Promise.all([loadMyUploads(false), refreshUnreadCount()]);
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Upload failed. Please try again.');
     } finally {
@@ -363,6 +377,71 @@ export default function UploadScreen() {
       });
     } finally {
       setOpeningId(null);
+    }
+  };
+
+  const openEditModal = (material: MaterialWithSubject) => {
+    setManageBanner(null);
+    setEditError(null);
+    setEditingMaterial(material);
+    setEditTitle(material.title);
+    setEditDescription(material.description ?? '');
+    setEditCategory(material.category);
+    setEditUnitText(
+      material.unit_number !== null && material.unit_number !== undefined
+        ? String(material.unit_number)
+        : ''
+    );
+  };
+
+  const closeEditModal = () => {
+    if (savingEdit) return;
+    setEditingMaterial(null);
+    setEditError(null);
+  };
+
+  const handleSaveEdit = async () => {
+    if (!editingMaterial) return;
+    setEditError(null);
+
+    if (!editTitle.trim()) {
+      setEditError('Title is required.');
+      return;
+    }
+
+    let parsedUnit: number | null = null;
+    if (editUnitText.trim().length > 0) {
+      const num = Number(editUnitText.trim());
+      if (!Number.isInteger(num) || num < 1 || num > 99) {
+        setEditError('Unit number must be a whole number between 1 and 99.');
+        return;
+      }
+      parsedUnit = num;
+    }
+
+    setSavingEdit(true);
+    try {
+      const updated = await updateMaterialMetadata({
+        id: editingMaterial.id,
+        title: editTitle.trim(),
+        description: editDescription.trim() || null,
+        category: editCategory,
+        unitNumber: parsedUnit,
+      });
+
+      setMyUploads((prev) =>
+        prev.map((item) =>
+          item.id === updated.id
+            ? { ...updated, subjects: item.subjects }
+            : item
+        )
+      );
+      setEditingMaterial(null);
+      setManageBanner({ tone: 'success', message: `Updated "${updated.title}".` });
+    } catch (err) {
+      setEditError(err instanceof Error ? err.message : 'Could not update material.');
+    } finally {
+      setSavingEdit(false);
     }
   };
 
@@ -813,6 +892,8 @@ export default function UploadScreen() {
                     cached={cachedIds.has(item.id)}
                     opening={openingId === item.id}
                     onOpen={() => handleOpenMaterial(item)}
+                    canEdit
+                    onEdit={() => openEditModal(item)}
                     canDelete
                     deleting={deletingId === item.id}
                     onDelete={() => handleDelete(item)}
@@ -823,6 +904,129 @@ export default function UploadScreen() {
           </View>
         )}
       </View>
+
+      <Modal
+        visible={Boolean(editingMaterial)}
+        transparent
+        animationType="fade"
+        onRequestClose={closeEditModal}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={styles.modalBackdrop}>
+          <Pressable style={styles.modalDismissArea} onPress={closeEditModal} />
+          <View
+            style={[
+              styles.modalCard,
+              {
+                backgroundColor: palette.surface,
+                borderColor: palette.border,
+                shadowColor: palette.shadow,
+              },
+            ]}>
+            <View style={styles.modalHeader}>
+              <View style={styles.headerText}>
+                <Text style={[styles.modalTitle, { color: palette.text }]}>Edit Material</Text>
+                <Text style={[styles.modalSubtitle, { color: palette.textMuted }]} numberOfLines={1}>
+                  {editingMaterial?.file_name}
+                </Text>
+              </View>
+              <Pressable onPress={closeEditModal} disabled={savingEdit} hitSlop={8}>
+                <Ionicons name="close" size={22} color={palette.textMuted} />
+              </Pressable>
+            </View>
+
+            <ScrollView
+              contentContainerStyle={styles.modalBody}
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}>
+              {editError ? <InlineBanner tone="error" message={editError} /> : null}
+
+              <FormInput
+                label="Title *"
+                value={editTitle}
+                onChangeText={setEditTitle}
+                editable={!savingEdit}
+              />
+
+              <FormInput
+                label="Description (optional)"
+                value={editDescription}
+                onChangeText={setEditDescription}
+                multiline
+                numberOfLines={3}
+                textAlignVertical="top"
+                style={styles.multilineInput}
+                editable={!savingEdit}
+              />
+
+              <View style={styles.fieldGroup}>
+                <Text style={[styles.fieldLabel, { color: palette.textSecondary }]}>Category</Text>
+                <View style={styles.categoryGrid}>
+                  {MATERIAL_CATEGORIES.map((cat) => {
+                    const meta = getCategoryMeta(cat.value, palette);
+                    const selected = editCategory === cat.value;
+                    return (
+                      <Pressable
+                        key={cat.value}
+                        disabled={savingEdit}
+                        onPress={() => setEditCategory(cat.value)}
+                        style={[
+                          styles.categoryChip,
+                          {
+                            backgroundColor: selected ? meta.bg : palette.background,
+                            borderColor: selected ? meta.color : palette.border,
+                          },
+                        ]}>
+                        <Ionicons
+                          name={meta.icon}
+                          size={14}
+                          color={selected ? meta.color : palette.textMuted}
+                        />
+                        <Text
+                          style={[
+                            styles.categoryChipText,
+                            { color: selected ? meta.color : palette.textSecondary },
+                          ]}>
+                          {cat.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+
+              <FormInput
+                label="Unit number (optional)"
+                placeholder="e.g., 1, 2, 3..."
+                value={editUnitText}
+                onChangeText={(val) => setEditUnitText(val.replace(/[^0-9]/g, ''))}
+                keyboardType="number-pad"
+                maxLength={2}
+                editable={!savingEdit}
+              />
+            </ScrollView>
+
+            <View style={styles.modalFooter}>
+              <View style={styles.flex}>
+                <PrimaryButton
+                  label="Cancel"
+                  variant="secondary"
+                  onPress={closeEditModal}
+                  disabled={savingEdit}
+                />
+              </View>
+              <View style={styles.flex}>
+                <PrimaryButton
+                  label="Save Changes"
+                  icon="save-outline"
+                  onPress={handleSaveEdit}
+                  loading={savingEdit}
+                />
+              </View>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
     </ScrollView>
   );
 }
@@ -1084,5 +1288,55 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 220,
     marginTop: 6,
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(10, 16, 32, 0.58)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 16,
+  },
+  modalDismissArea: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+  },
+  modalCard: {
+    width: '100%',
+    maxWidth: 500,
+    maxHeight: '88%',
+    borderRadius: 20,
+    borderWidth: 1,
+    padding: 20,
+    gap: 14,
+    shadowOffset: { width: 0, height: 14 },
+    shadowOpacity: 0.2,
+    shadowRadius: 28,
+    elevation: 8,
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  modalTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+  },
+  modalSubtitle: {
+    fontSize: 12,
+    marginTop: 1,
+  },
+  modalBody: {
+    gap: 14,
+    paddingBottom: 6,
+  },
+  modalFooter: {
+    flexDirection: 'row',
+    gap: 10,
+    paddingTop: 4,
   },
 });

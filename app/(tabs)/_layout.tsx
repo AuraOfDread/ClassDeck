@@ -3,6 +3,7 @@ import { Tabs } from 'expo-router';
 import { Platform, StyleSheet } from 'react-native';
 
 import { usePalette } from '@/components/AcademicUI';
+import { NotificationsBell } from '@/components/NotificationsBell';
 import { useAuth } from '@/context/AuthContext';
 
 export default function TabLayout() {
@@ -10,6 +11,7 @@ export default function TabLayout() {
   const { profile } = useAuth();
 
   const canUpload = profile?.role === 'faculty' || profile?.role === 'admin';
+  const isAdmin = profile?.role === 'admin';
   const toIconColor = (color: unknown, focused: boolean) =>
     typeof color === 'string'
       ? color
@@ -56,6 +58,7 @@ export default function TabLayout() {
         options={{
           title: 'Dashboard',
           headerTitle: 'ClassDeck',
+          headerRight: () => <NotificationsBell />,
           tabBarIcon: ({ color, focused, size }) => (
             <Ionicons
               name={focused ? 'grid' : 'grid-outline'}
@@ -87,6 +90,20 @@ export default function TabLayout() {
             <Ionicons
               name={focused ? 'cloud-upload' : 'cloud-upload-outline'}
               size={size - 1}
+              color={toIconColor(color, focused)}
+            />
+          ),
+        }}
+      />
+      <Tabs.Screen
+        name="admin"
+        options={{
+          title: 'Admin',
+          href: isAdmin ? undefined : null,
+          tabBarIcon: ({ color, focused, size }) => (
+            <Ionicons
+              name={focused ? 'shield-checkmark' : 'shield-checkmark-outline'}
+              size={size - 2}
               color={toIconColor(color, focused)}
             />
           ),

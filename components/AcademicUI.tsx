@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useState, type ComponentProps, type ReactNode } from 'react';
+import { useEffect, useState, type ComponentProps, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -26,6 +26,51 @@ export function usePalette(): AppPalette {
   return Colors[scheme];
 }
 
+function WebAutofillStyles() {
+  const scheme = useColorScheme();
+  const palette = Colors[scheme];
+
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof document === 'undefined') {
+      return;
+    }
+
+    const styleId = 'classdeck-web-autofill-style';
+    let styleEl = document.getElementById(styleId) as HTMLStyleElement | null;
+    if (!styleEl) {
+      styleEl = document.createElement('style');
+      styleEl.id = styleId;
+      document.head.appendChild(styleEl);
+    }
+
+    styleEl.textContent = `
+      :root {
+        color-scheme: ${scheme};
+      }
+      input:-webkit-autofill,
+      input:-webkit-autofill:hover,
+      input:-webkit-autofill:focus,
+      input:-webkit-autofill:active,
+      textarea:-webkit-autofill,
+      textarea:-webkit-autofill:hover,
+      textarea:-webkit-autofill:focus,
+      select:-webkit-autofill {
+        -webkit-box-shadow: 0 0 0 1000px ${palette.background} inset !important;
+        box-shadow: 0 0 0 1000px ${palette.background} inset !important;
+        -webkit-text-fill-color: ${palette.text} !important;
+        caret-color: ${palette.text} !important;
+        transition: background-color 5000s ease-in-out 0s;
+      }
+      input::placeholder,
+      textarea::placeholder {
+        color: ${palette.textMuted};
+      }
+    `;
+  }, [palette.background, palette.text, palette.textMuted, scheme]);
+
+  return null;
+}
+
 interface AuthShellProps {
   title: string;
   subtitle: string;
@@ -48,6 +93,7 @@ export function AuthShell({
     <SafeAreaView
       style={[styles.flex, { backgroundColor: palette.background }]}
       edges={['top', 'bottom', 'left', 'right']}>
+      <WebAutofillStyles />
       <KeyboardAvoidingView
         style={styles.flex}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
@@ -121,6 +167,7 @@ export function FormInput({
 
   return (
     <View style={styles.fieldGroup}>
+      <WebAutofillStyles />
       <Text style={[styles.fieldLabel, { color: palette.textSecondary }]}>{label}</Text>
       <View
         style={[

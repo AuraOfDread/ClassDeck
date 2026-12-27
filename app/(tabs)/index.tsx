@@ -17,6 +17,7 @@ import { InlineBanner, RoleBadge, usePalette } from '@/components/AcademicUI';
 import { MaterialCard } from '@/components/MaterialCard';
 import { useAuth } from '@/context/AuthContext';
 import { useBookmarks } from '@/context/BookmarksContext';
+import { useNotifications } from '@/context/NotificationsContext';
 import { getCachedMaterialIds, openOrDownloadMaterial } from '@/lib/fileCache';
 import { confirmAction } from '@/lib/format';
 import { canDeleteMaterial, deleteMaterial } from '@/lib/materials';
@@ -28,6 +29,7 @@ export default function DashboardScreen() {
   const router = useRouter();
   const { user, profile } = useAuth();
   const { isBookmarked, togglingIds, toggleBookmark } = useBookmarks();
+  const { refreshUnreadCount } = useNotifications();
 
   const role = profile?.role ?? 'student';
   const isStudent = role === 'student';
@@ -165,7 +167,8 @@ export default function DashboardScreen() {
   useFocusEffect(
     useCallback(() => {
       loadDashboard(false);
-    }, [loadDashboard])
+      refreshUnreadCount();
+    }, [loadDashboard, refreshUnreadCount])
   );
 
   const yearsById = useMemo(() => {
@@ -376,7 +379,10 @@ export default function DashboardScreen() {
             </View>
 
             <Pressable
-              onPress={() => loadDashboard(true)}
+              onPress={() => {
+                loadDashboard(true);
+                refreshUnreadCount();
+              }}
               disabled={loading || refreshing}
               accessibilityRole="button"
               accessibilityLabel="Refresh dashboard"

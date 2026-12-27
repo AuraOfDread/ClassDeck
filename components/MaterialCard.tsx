@@ -27,6 +27,8 @@ interface MaterialCardProps {
   cached?: boolean;
   opening?: boolean;
   onOpen: () => void;
+  canEdit?: boolean;
+  onEdit?: () => void;
   canDelete?: boolean;
   deleting?: boolean;
   onDelete?: () => void;
@@ -42,6 +44,8 @@ export function MaterialCard({
   cached = false,
   opening = false,
   onOpen,
+  canEdit = false,
+  onEdit,
   canDelete = false,
   deleting = false,
   onDelete,
@@ -219,6 +223,25 @@ export function MaterialCard({
           </Text>
         </Pressable>
 
+        {canEdit && onEdit ? (
+          <Pressable
+            onPress={onEdit}
+            disabled={deleting || opening}
+            accessibilityRole="button"
+            accessibilityLabel="Edit material"
+            style={({ pressed }) => [
+              styles.editBtn,
+              {
+                backgroundColor: palette.surfaceMuted,
+                borderColor: palette.borderStrong,
+                opacity: deleting || opening ? 0.6 : pressed ? 0.82 : 1,
+              },
+            ]}>
+            <Ionicons name="create-outline" size={16} color={palette.text} />
+            <Text style={[styles.editBtnText, { color: palette.text }]}>Edit</Text>
+          </Pressable>
+        ) : null}
+
         {canDelete && onDelete ? (
           <Pressable
             onPress={onDelete}
@@ -372,6 +395,20 @@ const styles = StyleSheet.create({
   },
   openBtnText: {
     fontSize: 14,
+    fontWeight: '700',
+  },
+  editBtn: {
+    minHeight: 42,
+    borderRadius: 11,
+    borderWidth: StyleSheet.hairlineWidth,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingHorizontal: 12,
+  },
+  editBtnText: {
+    fontSize: 13,
     fontWeight: '700',
   },
   deleteBtn: {

@@ -63,6 +63,18 @@ export interface Bookmark {
   created_at?: string;
 }
 
+export interface Notification {
+  id: string;
+  title: string;
+  body: string;
+  year_id: string | null;
+  batch_id: string | null;
+  subject_id: string | null;
+  material_id: string | null;
+  created_by: string;
+  created_at: string;
+}
+
 export type SubjectSummary = Pick<Subject, 'id' | 'year_id' | 'batch_id' | 'code' | 'name'>;
 
 export interface MaterialWithSubject extends Material {
@@ -309,6 +321,78 @@ export type Database = {
             isOneToOne: false;
             referencedRelation: 'materials';
             referencedColumns: ['id'];
+          },
+        ];
+      };
+      notifications: {
+        Row: {
+          id: string;
+          title: string;
+          body: string;
+          year_id: string | null;
+          batch_id: string | null;
+          subject_id: string | null;
+          material_id: string | null;
+          created_by: string;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          title: string;
+          body: string;
+          year_id?: string | null;
+          batch_id?: string | null;
+          subject_id?: string | null;
+          material_id?: string | null;
+          created_by: string;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          title?: string;
+          body?: string;
+          year_id?: string | null;
+          batch_id?: string | null;
+          subject_id?: string | null;
+          material_id?: string | null;
+          created_by?: string;
+          created_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'notifications_year_id_fkey';
+            columns: ['year_id'];
+            isOneToOne: false;
+            referencedRelation: 'academic_years';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'notifications_batch_id_fkey';
+            columns: ['batch_id'];
+            isOneToOne: false;
+            referencedRelation: 'batches';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'notifications_subject_id_fkey';
+            columns: ['subject_id'];
+            isOneToOne: false;
+            referencedRelation: 'subjects';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'notifications_material_id_fkey';
+            columns: ['material_id'];
+            isOneToOne: false;
+            referencedRelation: 'materials';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'notifications_created_by_fkey';
+            columns: ['created_by'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['firebase_uid'];
           },
         ];
       };
