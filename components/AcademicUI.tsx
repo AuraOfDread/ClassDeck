@@ -12,7 +12,7 @@ import {
   View,
   type TextInputProps,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useColorScheme } from '@/components/useColorScheme';
 import Colors, { type AppPalette } from '@/constants/Colors';
@@ -42,55 +42,58 @@ export function AuthShell({
   footer,
 }: AuthShellProps) {
   const palette = usePalette();
-  const insets = useSafeAreaInsets();
   const isWeb = Platform.OS === 'web';
 
   return (
-    <KeyboardAvoidingView
+    <SafeAreaView
       style={[styles.flex, { backgroundColor: palette.background }]}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <ScrollView
-        contentContainerStyle={[
-          styles.authScroll,
-          {
-            paddingTop: Math.max(insets.top, 20) + (isWeb ? 24 : 16),
-            paddingBottom: Math.max(insets.bottom, 24) + 16,
-          },
-        ]}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}>
-        <View
-          style={[
-            styles.authCard,
+      edges={['top', 'bottom', 'left', 'right']}>
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <ScrollView
+          contentContainerStyle={[
+            styles.authScroll,
             {
-              backgroundColor: palette.surface,
-              borderColor: palette.border,
-              shadowColor: palette.shadow,
+              paddingTop: isWeb ? 40 : 20,
+              paddingBottom: isWeb ? 40 : 24,
             },
-          ]}>
-          <View style={styles.brandRow}>
-            <View style={[styles.brandBadge, { backgroundColor: palette.primarySoft }]}>
-              <Ionicons name={icon} size={22} color={palette.primary} />
+          ]}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}>
+          <View
+            style={[
+              styles.authCard,
+              {
+                backgroundColor: palette.surface,
+                borderColor: palette.border,
+                shadowColor: palette.shadow,
+              },
+            ]}>
+            <View style={styles.brandRow}>
+              <View style={[styles.brandBadge, { backgroundColor: palette.primarySoft }]}>
+                <Ionicons name={icon} size={22} color={palette.primary} />
+              </View>
+              <View>
+                <Text style={[styles.brandName, { color: palette.text }]}>ClassDeck</Text>
+                <Text style={[styles.brandTagline, { color: palette.textMuted }]}>
+                  Academic Study Hub
+                </Text>
+              </View>
             </View>
-            <View>
-              <Text style={[styles.brandName, { color: palette.text }]}>ClassDeck</Text>
-              <Text style={[styles.brandTagline, { color: palette.textMuted }]}>
-                Academic Study Hub
-              </Text>
+
+            <View style={styles.authHeadingBlock}>
+              <Text style={[styles.authTitle, { color: palette.text }]}>{title}</Text>
+              <Text style={[styles.authSubtitle, { color: palette.textSecondary }]}>{subtitle}</Text>
             </View>
+
+            <View style={styles.authBody}>{children}</View>
+
+            {footer ? <View style={styles.authFooter}>{footer}</View> : null}
           </View>
-
-          <View style={styles.authHeadingBlock}>
-            <Text style={[styles.authTitle, { color: palette.text }]}>{title}</Text>
-            <Text style={[styles.authSubtitle, { color: palette.textSecondary }]}>{subtitle}</Text>
-          </View>
-
-          <View style={styles.authBody}>{children}</View>
-
-          {footer ? <View style={styles.authFooter}>{footer}</View> : null}
-        </View>
-      </ScrollView>
-    </KeyboardAvoidingView>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
   );
 }
 

@@ -1,44 +1,421 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter, type Href } from 'expo-router';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import * as DocumentPicker from 'expo-document-picker';
+import { useFocusEffect, useRouter, type Href } from 'expo-router';
+import { useCallback, useEffect, useState } from 'react';
+import {
+  ActivityIndicator,
+  Platform,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 
-import { PrimaryButton, RoleBadge, usePalette } from '@/components/AcademicUI';
+import { AcademicPicker } from '@/components/AcademicPicker';
+import {
+  FormInput,
+  InlineBanner,
+  PrimaryButton,
+  RoleBadge,
+  usePalette,
+} from '@/components/AcademicUI';
+import { MaterialCard } from '@/components/MaterialCard';
 import { useAuth } from '@/context/AuthContext';
+import { useBookmarks } from '@/context/BookmarksContext';
+import { getCachedMaterialIds, openOrDownloadMaterial } from '@/lib/fileCache';
+import {
+  MATERIAL_CATEGORIES,
+  confirmAction,
+  formatFileSize,
+  getCategoryMeta,
+  getFileTypeLabel,
+} from '@/lib/format';
+import {
+  ALLOWED_DOCUMENT_MIME_TYPES,
+  deleteMaterial,
+  uploadMaterial,
+} from '@/lib/materials';
+import { supabase } from '@/lib/supabase';
+import type {
+  AcademicYear,
+  Material,
+  MaterialCategory,
+  MaterialWithSubject,
+  Subject,
+} from '@/types/database';
 
-const PLANNED_STEPS = [
-  'Select Academic Year, Batch, and Subject',
-  'Attach PDFs, slides, or documents with metadata',
-  'Publish directly to Supabase Storage & PostgreSQL',
-];
+type UploadTab = 'upload' | 'manage';
 
 export default function UploadScreen() {
   const palette = usePalette();
   const router = useRouter();
   const { profile } = useAuth();
+  const { isBookmarked, togglingIds, toggleBookmark } = useBookmarks();
 
   const role = profile?.role ?? 'student';
   const canUpload = role === 'faculty' || role === 'admin';
+  const isAdmin = role === 'admin';
+
+  const [activeTab, setActiveTab] = useState<UploadTab>('upload');
+
+  // Upload form state
+  const [years, setYears] = useState<AcademicYear[]>([]);
+  const [subjects, setSubjects] = useState<Subject[]>([]);
+  const [selectedYearId, setSelectedYearId] = useState<string | null>(null);
+  const [selectedSubjectId, setSelectedSubjectId] = useState<string | null>(null);
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [category, setCategory] = useState<MaterialCategory>('notes');
+  const [unitText, setUnitText] = useState('');
+  const [pickedAsset, setPickedAsset] = useState<DocumentPicker.DocumentPickerAsset | null>(null);
+
+  const [loadingYears, setLoadingYears] = useState(false);
+  const [loadingSubjects, setLoadingSubjects] = useState(false);
+  const [yearsError, setYearsError] = useState<string | null>(null);
+  const [subjectsError, setSubjectsError] = useState<string | null>(null);
+
+  const [uploading, setUploading] = useState(false);
+  const [uploadStage, setUploadStage] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [formSuccess, setFormSuccess] = useState<{
+    message: string;
+    subjectId: string;
+  } | null>(null);
+
+  // My Uploads state
+  const [myUploads, setMyUploads] = useState<MaterialWithSubject[]>([]);
+  const [loadingUploads, setLoadingUploads] = useState(false);
+  const [refreshingUploads, setRefreshingUploads] = useState(false);
+  const [uploadsError, setUploadsError] = useState<string | null>(null);
+  const [manageBanner, setManageBanner] = useState<{
+    tone: 'error' | 'success';
+    message: string;
+  } | null>(null);
+  const [cachedIds, setCachedIds] = useState<Set<string>>(() => new Set());
+  const [openingId, setOpeningId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  const loadYears = useCallback(async () => {
+    if (!canUpload) {
+      return;
+    }
+    setLoadingYears(true);
+    setYearsError(null);
+    try {
+      const { data, error } = await supabase
+        .from('academic_years')
+        .select('id, name, sort_order')
+        .order('sort_order', { ascending: true })
+        .order('name', { ascending: true });
+
+      if (error) {
+        throw new Error(error.message);
+      }
+
+      setYears((data as AcademicYear[] | null) ?? []);
+    } catch (err) {
+      setYearsError(err instanceof Error ? err.message : 'Unable to load academic years.');
+      setYears([]);
+    } finally {
+      setLoadingYears(false);
+    }
+  }, [canUpload]);
+
+  const loadSubjectsForYear = useCallback(
+    async (yearId: string) => {
+      if (!canUpload) {
+        return;
+      }
+      setLoadingSubjects(true);
+      setSubjectsError(null);
+      try {
+        const { data, error } = await supabase
+          .from('subjects')
+          .select('id, year_id, batch_id, code, name, faculty_uid, created_at')
+          .eq('year_id', yearId)
+          .order('code', { ascending: true });
+
+        if (error) {
+          throw new Error(error.message);
+        }
+
+        const list = (data as Subject[] | null) ?? [];
+        setSubjects(list);
+        setSelectedSubjectId((prev) => (prev && list.some((s) => s.id === prev) ? prev : null));
+      } catch (err) {
+        setSubjectsError(err instanceof Error ? err.message : 'Unable to load subjects.');
+        setSubjects([]);
+      } finally {
+        setLoadingSubjects(false);
+      }
+    },
+    [canUpload]
+  );
+
+  const loadMyUploads = useCallback(
+    async (isRefresh = false) => {
+      if (!canUpload || !profile) {
+        return;
+      }
+      if (isRefresh) {
+        setRefreshingUploads(true);
+      } else {
+        setLoadingUploads(true);
+      }
+      setUploadsError(null);
+
+      try {
+        let query = supabase
+          .from('materials')
+          .select(
+            'id, subject_id, uploaded_by, title, description, category, unit_number, file_url, file_path, file_name, file_type, file_size_bytes, download_count, created_at, subjects ( id, year_id, batch_id, code, name )'
+          )
+          .order('created_at', { ascending: false });
+
+        if (!isAdmin) {
+          query = query.eq('uploaded_by', profile.firebase_uid);
+        }
+
+        const { data, error } = await query;
+        if (error) {
+          throw new Error(error.message);
+        }
+
+        const rows = (data as MaterialWithSubject[] | null) ?? [];
+        setMyUploads(rows);
+        setCachedIds(getCachedMaterialIds(rows));
+      } catch (err) {
+        setUploadsError(err instanceof Error ? err.message : 'Unable to load uploads.');
+      } finally {
+        setLoadingUploads(false);
+        setRefreshingUploads(false);
+      }
+    },
+    [canUpload, isAdmin, profile]
+  );
+
+  useEffect(() => {
+    if (canUpload) {
+      loadYears();
+    }
+  }, [canUpload, loadYears]);
+
+  useEffect(() => {
+    if (!canUpload || !selectedYearId) {
+      setSubjects([]);
+      setSubjectsError(null);
+      return;
+    }
+    loadSubjectsForYear(selectedYearId);
+  }, [canUpload, loadSubjectsForYear, selectedYearId]);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (canUpload) {
+        loadMyUploads(false);
+      }
+    }, [canUpload, loadMyUploads])
+  );
+
+  const handleSelectYear = (yearId: string) => {
+    setFormError(null);
+    setSelectedYearId(yearId);
+    setSelectedSubjectId(null);
+  };
+
+  const handlePickDocument = async () => {
+    setFormError(null);
+    setFormSuccess(null);
+
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: ALLOWED_DOCUMENT_MIME_TYPES,
+        copyToCacheDirectory: true,
+        multiple: false,
+        base64: false,
+      });
+
+      if (result.canceled || !result.assets || result.assets.length === 0) {
+        return;
+      }
+
+      const asset = result.assets[0];
+      setPickedAsset(asset);
+
+      if (!title.trim()) {
+        const nameWithoutExt = asset.name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').trim();
+        if (nameWithoutExt) {
+          setTitle(nameWithoutExt);
+        }
+      }
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to open file picker.');
+    }
+  };
+
+  const handleUploadSubmit = async () => {
+    if (!profile) {
+      return;
+    }
+    setFormError(null);
+    setFormSuccess(null);
+
+    if (!selectedYearId) {
+      setFormError('Please select an academic year.');
+      return;
+    }
+    if (!selectedSubjectId) {
+      setFormError('Please select a subject.');
+      return;
+    }
+    if (!title.trim()) {
+      setFormError('Please enter a title for this study material.');
+      return;
+    }
+
+    let parsedUnit: number | null = null;
+    if (unitText.trim().length > 0) {
+      const num = Number(unitText.trim());
+      if (!Number.isInteger(num) || num < 1 || num > 99) {
+        setFormError('Unit number must be a whole number between 1 and 99.');
+        return;
+      }
+      parsedUnit = num;
+    }
+
+    if (!pickedAsset) {
+      setFormError('Please pick a file (PDF, PPTX, DOCX, PNG, or JPG) to upload.');
+      return;
+    }
+
+    setUploading(true);
+    setUploadStage('Preparing file...');
+    try {
+      const uploaded = await uploadMaterial({
+        subjectId: selectedSubjectId,
+        uploadedBy: profile.firebase_uid,
+        title: title.trim(),
+        description: description.trim() || null,
+        category,
+        unitNumber: parsedUnit,
+        asset: pickedAsset,
+        onProgress: setUploadStage,
+      });
+
+      setFormSuccess({
+        message: `"${uploaded.title}" uploaded successfully!`,
+        subjectId: uploaded.subject_id,
+      });
+      setTitle('');
+      setDescription('');
+      setUnitText('');
+      setPickedAsset(null);
+      await loadMyUploads(false);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Upload failed. Please try again.');
+    } finally {
+      setUploading(false);
+      setUploadStage(null);
+    }
+  };
+
+  const handleToggleBookmark = async (materialId: string) => {
+    setManageBanner(null);
+    const res = await toggleBookmark(materialId);
+    if (res.error) {
+      setManageBanner({ tone: 'error', message: res.error });
+    }
+  };
+
+  const handleOpenMaterial = async (material: Material) => {
+    setManageBanner(null);
+    setOpeningId(material.id);
+    try {
+      const result = await openOrDownloadMaterial(material);
+      if (result.cached) {
+        setCachedIds((prev) => {
+          const next = new Set(prev);
+          next.add(material.id);
+          return next;
+        });
+      }
+      if (result.incremented) {
+        setMyUploads((prev) =>
+          prev.map((item) =>
+            item.id === material.id
+              ? {
+                  ...item,
+                  download_count:
+                    result.downloadCount !== null
+                      ? result.downloadCount
+                      : (item.download_count ?? 0) + 1,
+                }
+              : item
+          )
+        );
+      }
+    } catch (err) {
+      setManageBanner({
+        tone: 'error',
+        message: err instanceof Error ? err.message : 'Unable to open material.',
+      });
+    } finally {
+      setOpeningId(null);
+    }
+  };
+
+  const handleDelete = async (material: MaterialWithSubject) => {
+    const confirmed = await confirmAction(
+      'Delete material?',
+      `Remove "${material.title}" from Supabase Storage and the database? This cannot be undone.`,
+      'Delete'
+    );
+    if (!confirmed) {
+      return;
+    }
+
+    setManageBanner(null);
+    setDeletingId(material.id);
+    try {
+      await deleteMaterial(material);
+      setMyUploads((prev) => prev.filter((item) => item.id !== material.id));
+      setCachedIds((prev) => {
+        const next = new Set(prev);
+        next.delete(material.id);
+        return next;
+      });
+      setManageBanner({ tone: 'success', message: `"${material.title}" deleted.` });
+    } catch (err) {
+      setManageBanner({
+        tone: 'error',
+        message: err instanceof Error ? err.message : 'Could not delete material.',
+      });
+    } finally {
+      setDeletingId(null);
+    }
+  };
 
   if (!canUpload) {
     return (
-      <ScrollView style={styles.flex} contentContainerStyle={styles.scrollContent}>
+      <ScrollView style={styles.flex} contentContainerStyle={styles.restrictedScroll}>
         <View
           style={[
-            styles.card,
-            {
-              backgroundColor: palette.surface,
-              borderColor: palette.border,
-              shadowColor: palette.shadow,
-            },
+            styles.restrictedCard,
+            { backgroundColor: palette.surface, borderColor: palette.border },
           ]}>
-          <View style={[styles.iconWrap, { backgroundColor: palette.dangerSoft }]}>
+          <View style={[styles.restrictedIcon, { backgroundColor: palette.dangerSoft }]}>
             <Ionicons name="lock-closed-outline" size={28} color={palette.danger} />
           </View>
-          <Text style={[styles.title, { color: palette.text }]}>Faculty & Admin Only</Text>
-          <Text style={[styles.description, { color: palette.textSecondary }]}>
-            Uploading study materials is restricted to faculty and administrator accounts.
+          <Text style={[styles.restrictedTitle, { color: palette.text }]}>
+            Faculty & Admin Only
           </Text>
-          <View style={styles.actionWrap}>
+          <Text style={[styles.restrictedDesc, { color: palette.textSecondary }]}>
+            Uploading and managing study materials is restricted to faculty and administrator
+            accounts.
+          </Text>
+          <View style={styles.fullWidth}>
             <PrimaryButton
               label="Return to Dashboard"
               icon="grid-outline"
@@ -51,58 +428,400 @@ export default function UploadScreen() {
   }
 
   return (
-    <ScrollView style={styles.flex} contentContainerStyle={styles.scrollContent}>
-      <View
-        style={[
-          styles.card,
-          {
-            backgroundColor: palette.surface,
-            borderColor: palette.border,
-            shadowColor: palette.shadow,
-          },
-        ]}>
-        <View style={[styles.iconWrap, { backgroundColor: palette.roleFacultySoft }]}>
-          <Ionicons name="cloud-upload-outline" size={30} color={palette.roleFaculty} />
-        </View>
-
-        <View style={styles.badgeRow}>
-          <RoleBadge role={role} />
-          <View style={[styles.phasePill, { backgroundColor: palette.surfaceMuted }]}>
-            <Text style={[styles.phasePillText, { color: palette.textSecondary }]}>
-              Coming in Phase 2
+    <ScrollView
+      style={styles.flex}
+      contentContainerStyle={styles.scrollContent}
+      keyboardShouldPersistTaps="handled"
+      refreshControl={
+        activeTab === 'manage' ? (
+          <RefreshControl
+            refreshing={refreshingUploads}
+            onRefresh={() => loadMyUploads(true)}
+            tintColor={palette.primary}
+            colors={[palette.primary]}
+          />
+        ) : undefined
+      }>
+      <View style={styles.container}>
+        <View style={styles.headerRow}>
+          <View style={styles.headerText}>
+            <Text style={[styles.pageTitle, { color: palette.text }]}>Content Studio</Text>
+            <Text style={[styles.pageSubtitle, { color: palette.textSecondary }]}>
+              {isAdmin
+                ? 'Upload files and manage all materials across ClassDeck.'
+                : 'Publish lecture notes, manuals, and slides to your subjects.'}
             </Text>
           </View>
+          <RoleBadge role={role} />
         </View>
-
-        <Text style={[styles.title, { color: palette.text }]}>Upload Study Materials</Text>
-        <Text style={[styles.description, { color: palette.textSecondary }]}>
-          You have contributor access. In Phase 2, this screen will let you publish notes, problem
-          sets, and slides straight to students.
-        </Text>
 
         <View
           style={[
-            styles.featureList,
-            { backgroundColor: palette.background, borderColor: palette.border },
+            styles.segmentedControl,
+            { backgroundColor: palette.surfaceMuted, borderColor: palette.border },
           ]}>
-          {PLANNED_STEPS.map((step, index) => (
-            <View key={step} style={styles.featureRow}>
-              <View style={[styles.stepBadge, { backgroundColor: palette.roleFacultySoft }]}>
-                <Text style={[styles.stepNum, { color: palette.roleFaculty }]}>{index + 1}</Text>
-              </View>
-              <Text style={[styles.featureText, { color: palette.textSecondary }]}>{step}</Text>
-            </View>
-          ))}
+          <Pressable
+            onPress={() => setActiveTab('upload')}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: activeTab === 'upload' }}
+            style={[
+              styles.segmentBtn,
+              activeTab === 'upload' && {
+                backgroundColor: palette.surface,
+                shadowColor: palette.shadow,
+              },
+            ]}>
+            <Ionicons
+              name="cloud-upload-outline"
+              size={16}
+              color={activeTab === 'upload' ? palette.primary : palette.textMuted}
+            />
+            <Text
+              style={[
+                styles.segmentText,
+                { color: activeTab === 'upload' ? palette.text : palette.textMuted },
+              ]}>
+              Upload Material
+            </Text>
+          </Pressable>
+
+          <Pressable
+            onPress={() => setActiveTab('manage')}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: activeTab === 'manage' }}
+            style={[
+              styles.segmentBtn,
+              activeTab === 'manage' && {
+                backgroundColor: palette.surface,
+                shadowColor: palette.shadow,
+              },
+            ]}>
+            <Ionicons
+              name="folder-open-outline"
+              size={16}
+              color={activeTab === 'manage' ? palette.primary : palette.textMuted}
+            />
+            <Text
+              style={[
+                styles.segmentText,
+                { color: activeTab === 'manage' ? palette.text : palette.textMuted },
+              ]}>
+              {isAdmin ? `All Uploads (${myUploads.length})` : `My Uploads (${myUploads.length})`}
+            </Text>
+          </Pressable>
         </View>
 
-        <View style={styles.actionWrap}>
-          <PrimaryButton
-            label="Back to Dashboard"
-            icon="grid-outline"
-            variant="secondary"
-            onPress={() => router.replace('/(tabs)' as Href)}
-          />
-        </View>
+        {activeTab === 'upload' ? (
+          <View
+            style={[
+              styles.card,
+              {
+                backgroundColor: palette.surface,
+                borderColor: palette.border,
+                shadowColor: palette.shadow,
+              },
+            ]}>
+            {formError ? <InlineBanner tone="error" message={formError} /> : null}
+            {formSuccess ? (
+              <View style={styles.successBlock}>
+                <InlineBanner tone="success" message={formSuccess.message} />
+                <View style={styles.successActions}>
+                  <View style={styles.flex}>
+                    <PrimaryButton
+                      label="View Subject"
+                      icon="open-outline"
+                      variant="secondary"
+                      onPress={() =>
+                        router.push({
+                          pathname: '/subject/[id]',
+                          params: { id: formSuccess.subjectId },
+                        } as unknown as Href)
+                      }
+                    />
+                  </View>
+                  <View style={styles.flex}>
+                    <PrimaryButton
+                      label={isAdmin ? 'All Uploads' : 'My Uploads'}
+                      icon="folder-open-outline"
+                      variant="secondary"
+                      onPress={() => setActiveTab('manage')}
+                    />
+                  </View>
+                </View>
+              </View>
+            ) : null}
+
+            <AcademicPicker
+              label="Academic year *"
+              options={years.map((y) => ({ id: y.id, label: y.name }))}
+              selectedId={selectedYearId}
+              onSelect={handleSelectYear}
+              loading={loadingYears}
+              error={yearsError}
+              onRetry={loadYears}
+              emptyText="No academic years found."
+              disabled={uploading}
+            />
+
+            <AcademicPicker
+              label="Subject *"
+              options={subjects.map((s) => ({ id: s.id, label: `${s.code} · ${s.name}` }))}
+              selectedId={selectedSubjectId}
+              onSelect={(id) => {
+                setFormError(null);
+                setSelectedSubjectId(id);
+              }}
+              loading={loadingSubjects}
+              error={subjectsError}
+              onRetry={() => {
+                if (selectedYearId) {
+                  loadSubjectsForYear(selectedYearId);
+                }
+              }}
+              emptyText={
+                selectedYearId
+                  ? 'No subjects found for this academic year.'
+                  : 'Select an academic year first to load subjects.'
+              }
+              disabled={uploading || !selectedYearId}
+            />
+
+            <FormInput
+              label="Title *"
+              icon="text-outline"
+              placeholder="e.g., Unit 2 Relational Algebra Notes"
+              value={title}
+              onChangeText={(val) => {
+                setFormError(null);
+                setTitle(val);
+              }}
+              editable={!uploading}
+            />
+
+            <FormInput
+              label="Description (optional)"
+              placeholder="Brief summary of topics covered or instructions..."
+              value={description}
+              onChangeText={setDescription}
+              multiline
+              numberOfLines={3}
+              textAlignVertical="top"
+              style={styles.multilineInput}
+              editable={!uploading}
+            />
+
+            <View style={styles.fieldGroup}>
+              <Text style={[styles.fieldLabel, { color: palette.textSecondary }]}>Category *</Text>
+              <View style={styles.categoryGrid}>
+                {MATERIAL_CATEGORIES.map((item) => {
+                  const meta = getCategoryMeta(item.value, palette);
+                  const selected = category === item.value;
+                  return (
+                    <Pressable
+                      key={item.value}
+                      disabled={uploading}
+                      onPress={() => setCategory(item.value)}
+                      accessibilityRole="radio"
+                      accessibilityState={{ selected }}
+                      style={[
+                        styles.categoryChip,
+                        {
+                          backgroundColor: selected ? meta.bg : palette.background,
+                          borderColor: selected ? meta.color : palette.border,
+                        },
+                      ]}>
+                      <Ionicons
+                        name={meta.icon}
+                        size={15}
+                        color={selected ? meta.color : palette.textMuted}
+                      />
+                      <Text
+                        style={[
+                          styles.categoryChipText,
+                          { color: selected ? meta.color : palette.textSecondary },
+                        ]}>
+                        {item.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+
+            <FormInput
+              label="Unit number (optional)"
+              icon="layers-outline"
+              placeholder="e.g., 1, 2, 3..."
+              value={unitText}
+              onChangeText={(val) => setUnitText(val.replace(/[^0-9]/g, ''))}
+              keyboardType="number-pad"
+              maxLength={2}
+              editable={!uploading}
+            />
+
+            <View style={styles.fieldGroup}>
+              <Text style={[styles.fieldLabel, { color: palette.textSecondary }]}>
+                Study material file *
+              </Text>
+              <Text style={[styles.fileHint, { color: palette.textMuted }]}>
+                Supported: PDF, PPTX, DOCX, PNG, JPG
+              </Text>
+
+              {pickedAsset ? (
+                <View
+                  style={[
+                    styles.pickedFileCard,
+                    { backgroundColor: palette.background, borderColor: palette.primary },
+                  ]}>
+                  <View style={[styles.pickedTypeBadge, { backgroundColor: palette.primarySoft }]}>
+                    <Text style={[styles.pickedTypeText, { color: palette.primary }]}>
+                      {getFileTypeLabel(pickedAsset.mimeType, pickedAsset.name)}
+                    </Text>
+                  </View>
+                  <View style={styles.pickedInfo}>
+                    <Text style={[styles.pickedName, { color: palette.text }]} numberOfLines={1}>
+                      {pickedAsset.name}
+                    </Text>
+                    <Text style={[styles.pickedSize, { color: palette.textMuted }]}>
+                      {formatFileSize(pickedAsset.size ?? null)}
+                    </Text>
+                  </View>
+                  <Pressable
+                    onPress={handlePickDocument}
+                    disabled={uploading}
+                    hitSlop={6}
+                    style={[styles.smallBtn, { backgroundColor: palette.surfaceMuted }]}>
+                    <Text style={[styles.smallBtnText, { color: palette.text }]}>Replace</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => setPickedAsset(null)}
+                    disabled={uploading}
+                    hitSlop={6}
+                    accessibilityLabel="Remove selected file">
+                    <Ionicons name="close-circle" size={22} color={palette.textMuted} />
+                  </Pressable>
+                </View>
+              ) : (
+                <Pressable
+                  onPress={handlePickDocument}
+                  disabled={uploading}
+                  accessibilityRole="button"
+                  style={({ pressed }) => [
+                    styles.pickerDropzone,
+                    {
+                      backgroundColor: palette.background,
+                      borderColor: palette.borderStrong,
+                      opacity: pressed ? 0.85 : 1,
+                    },
+                  ]}>
+                  <View style={[styles.dropzoneIcon, { backgroundColor: palette.primarySoft }]}>
+                    <Ionicons name="attach-outline" size={22} color={palette.primary} />
+                  </View>
+                  <Text style={[styles.dropzoneTitle, { color: palette.text }]}>
+                    Choose a file from device
+                  </Text>
+                  <Text style={[styles.dropzoneSubtitle, { color: palette.textMuted }]}>
+                    PDF, slides, documents, or images
+                  </Text>
+                </Pressable>
+              )}
+            </View>
+
+            {uploading && uploadStage ? (
+              <InlineBanner tone="info" message={uploadStage} />
+            ) : null}
+
+            <PrimaryButton
+              label={uploading ? uploadStage ?? 'Uploading...' : 'Publish Study Material'}
+              icon="cloud-upload-outline"
+              onPress={handleUploadSubmit}
+              loading={uploading}
+            />
+          </View>
+        ) : (
+          <View style={styles.listGap}>
+            <View style={styles.manageTopBar}>
+              <Text style={[styles.manageCountText, { color: palette.textSecondary }]}>
+                {isAdmin ? 'Showing all uploaded materials' : 'Materials uploaded by you'}
+              </Text>
+              <Pressable
+                onPress={() => loadMyUploads(true)}
+                disabled={loadingUploads || refreshingUploads}
+                style={[
+                  styles.refreshBtn,
+                  { backgroundColor: palette.surface, borderColor: palette.border },
+                ]}>
+                <Ionicons name="refresh-outline" size={16} color={palette.text} />
+                <Text style={[styles.refreshBtnText, { color: palette.text }]}>Refresh</Text>
+              </Pressable>
+            </View>
+
+            {uploadsError ? <InlineBanner tone="error" message={uploadsError} /> : null}
+            {manageBanner ? (
+              <InlineBanner tone={manageBanner.tone} message={manageBanner.message} />
+            ) : null}
+
+            {loadingUploads ? (
+              <View
+                style={[
+                  styles.stateBox,
+                  { backgroundColor: palette.surface, borderColor: palette.border },
+                ]}>
+                <ActivityIndicator size="small" color={palette.primary} />
+                <Text style={[styles.stateText, { color: palette.textMuted }]}>
+                  Loading uploads...
+                </Text>
+              </View>
+            ) : myUploads.length === 0 ? (
+              <View
+                style={[
+                  styles.stateBox,
+                  { backgroundColor: palette.surface, borderColor: palette.border },
+                ]}>
+                <Ionicons name="cloud-upload-outline" size={28} color={palette.textMuted} />
+                <Text style={[styles.emptyTitle, { color: palette.text }]}>No uploads yet</Text>
+                <Text style={[styles.emptySubtitle, { color: palette.textMuted }]}>
+                  Switch to Upload Material to share notes, lab manuals, or question papers.
+                </Text>
+                <View style={styles.emptyAction}>
+                  <PrimaryButton
+                    label="Upload Material"
+                    icon="add-circle-outline"
+                    variant="secondary"
+                    onPress={() => setActiveTab('upload')}
+                  />
+                </View>
+              </View>
+            ) : (
+              <View style={styles.listGap}>
+                {myUploads.map((item) => (
+                  <MaterialCard
+                    key={item.id}
+                    material={item}
+                    subjectLabel={
+                      item.subjects ? `${item.subjects.code} · ${item.subjects.name}` : null
+                    }
+                    onPressSubject={() =>
+                      router.push({
+                        pathname: '/subject/[id]',
+                        params: { id: item.subject_id },
+                      } as unknown as Href)
+                    }
+                    bookmarked={isBookmarked(item.id)}
+                    bookmarkBusy={togglingIds.has(item.id)}
+                    onToggleBookmark={() => handleToggleBookmark(item.id)}
+                    cached={cachedIds.has(item.id)}
+                    opening={openingId === item.id}
+                    onOpen={() => handleOpenMaterial(item)}
+                    canDelete
+                    deleting={deletingId === item.id}
+                    onDelete={() => handleDelete(item)}
+                  />
+                ))}
+              </View>
+            )}
+          </View>
+        )}
       </View>
     </ScrollView>
   );
@@ -112,93 +831,258 @@ const styles = StyleSheet.create({
   flex: {
     flex: 1,
   },
+  fullWidth: {
+    width: '100%',
+  },
   scrollContent: {
+    padding: 16,
+    paddingBottom: 32,
+  },
+  container: {
+    width: '100%',
+    maxWidth: 820,
+    alignSelf: 'center',
+    gap: 16,
+  },
+  restrictedScroll: {
     flexGrow: 1,
-    justifyContent: 'center',
     alignItems: 'center',
+    justifyContent: 'center',
     padding: 18,
   },
-  card: {
+  restrictedCard: {
     width: '100%',
-    maxWidth: 520,
+    maxWidth: 460,
     borderRadius: 20,
     borderWidth: 1,
     padding: 26,
     alignItems: 'center',
-    gap: 14,
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.05,
-    shadowRadius: 18,
-    elevation: 2,
+    gap: 12,
   },
-  iconWrap: {
-    width: 64,
-    height: 64,
-    borderRadius: 18,
+  restrictedIcon: {
+    width: 60,
+    height: 60,
+    borderRadius: 16,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  badgeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    flexWrap: 'wrap',
-    justifyContent: 'center',
-  },
-  phasePill: {
-    paddingHorizontal: 12,
-    paddingVertical: 5,
-    borderRadius: 999,
-  },
-  phasePillText: {
-    fontSize: 12,
+  restrictedTitle: {
+    fontSize: 20,
     fontWeight: '700',
-    letterSpacing: 0.4,
-    textTransform: 'uppercase',
   },
-  title: {
+  restrictedDesc: {
+    fontSize: 14,
+    textAlign: 'center',
+    lineHeight: 20,
+    marginBottom: 4,
+  },
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  headerText: {
+    flex: 1,
+    gap: 3,
+  },
+  pageTitle: {
     fontSize: 22,
     fontWeight: '700',
-    textAlign: 'center',
     letterSpacing: -0.4,
   },
-  description: {
-    fontSize: 14,
-    lineHeight: 21,
-    textAlign: 'center',
-    maxWidth: 420,
-  },
-  featureList: {
-    width: '100%',
-    borderRadius: 14,
-    borderWidth: 1,
-    padding: 14,
-    gap: 12,
-    marginTop: 4,
-  },
-  featureRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  stepBadge: {
-    width: 24,
-    height: 24,
-    borderRadius: 999,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  stepNum: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  featureText: {
-    flex: 1,
+  pageSubtitle: {
     fontSize: 13,
     lineHeight: 19,
   },
-  actionWrap: {
+  segmentedControl: {
+    flexDirection: 'row',
+    padding: 4,
+    borderRadius: 14,
+    borderWidth: 1,
+    gap: 4,
+  },
+  segmentBtn: {
+    flex: 1,
+    minHeight: 42,
+    borderRadius: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    paddingHorizontal: 10,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.06,
+    shadowRadius: 6,
+    elevation: 1,
+  },
+  segmentText: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  card: {
+    borderRadius: 18,
+    borderWidth: 1,
+    padding: Platform.OS === 'web' ? 24 : 18,
+    gap: 16,
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.05,
+    shadowRadius: 16,
+    elevation: 2,
+  },
+  successBlock: {
+    gap: 10,
+  },
+  successActions: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  fieldGroup: {
+    gap: 7,
+  },
+  fieldLabel: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  fileHint: {
+    fontSize: 12,
+    marginTop: -3,
+  },
+  multilineInput: {
+    minHeight: 80,
+    paddingTop: 10,
+  },
+  categoryGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  categoryChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 10,
+    borderWidth: 1.5,
+  },
+  categoryChipText: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  pickerDropzone: {
+    borderRadius: 14,
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    paddingVertical: 22,
+    paddingHorizontal: 16,
+    alignItems: 'center',
+    gap: 6,
+  },
+  dropzoneIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 2,
+  },
+  dropzoneTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  dropzoneSubtitle: {
+    fontSize: 12,
+  },
+  pickedFileCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    padding: 12,
+    borderRadius: 12,
+    borderWidth: 1.5,
+  },
+  pickedTypeBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    borderRadius: 8,
+  },
+  pickedTypeText: {
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  pickedInfo: {
+    flex: 1,
+    gap: 2,
+  },
+  pickedName: {
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  pickedSize: {
+    fontSize: 12,
+  },
+  smallBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  smallBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  manageTopBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingHorizontal: 2,
+  },
+  manageCountText: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  refreshBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  refreshBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  listGap: {
+    gap: 12,
+  },
+  stateBox: {
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  stateText: {
+    fontSize: 13,
+    fontWeight: '500',
+  },
+  emptyTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  emptySubtitle: {
+    fontSize: 13,
+    textAlign: 'center',
+    lineHeight: 19,
+    maxWidth: 340,
+  },
+  emptyAction: {
     width: '100%',
+    maxWidth: 220,
     marginTop: 6,
   },
 });

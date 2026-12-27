@@ -1,17 +1,22 @@
 export type UserRole = 'student' | 'faculty' | 'admin';
 
+export type MaterialCategory =
+  | 'notes'
+  | 'lab_manual'
+  | 'question_paper'
+  | 'syllabus'
+  | 'slides';
+
 export interface AcademicYear {
   id: string;
   name: string;
-  sort_order?: number | null;
-  created_at?: string;
+  sort_order: number;
 }
 
 export interface Batch {
   id: string;
   year_id: string;
   name: string;
-  created_at?: string;
 }
 
 export interface Profile {
@@ -22,38 +27,50 @@ export interface Profile {
   year_id: string | null;
   batch_id: string | null;
   created_at?: string;
-  updated_at?: string;
 }
 
 export interface Subject {
   id: string;
-  name: string;
-  code?: string | null;
   year_id: string;
-  batch_id?: string | null;
-  semester?: number | null;
-  description?: string | null;
+  batch_id: string | null;
+  code: string;
+  name: string;
+  faculty_uid: string | null;
   created_at?: string;
 }
 
 export interface Material {
   id: string;
   subject_id: string;
+  uploaded_by: string;
   title: string;
-  description?: string | null;
+  description: string | null;
+  category: MaterialCategory;
+  unit_number: number | null;
   file_url: string;
-  file_name?: string | null;
-  file_type?: string | null;
-  file_size?: number | null;
-  uploaded_by?: string | null;
+  file_path: string;
+  file_name: string;
+  file_type: string | null;
+  file_size_bytes: number | null;
+  download_count: number;
   created_at?: string;
 }
 
 export interface Bookmark {
   id: string;
-  firebase_uid: string;
+  user_uid: string;
   material_id: string;
   created_at?: string;
+}
+
+export type SubjectSummary = Pick<Subject, 'id' | 'year_id' | 'batch_id' | 'code' | 'name'>;
+
+export interface MaterialWithSubject extends Material {
+  subjects?: SubjectSummary | null;
+}
+
+export interface BookmarkWithMaterial extends Bookmark {
+  materials: MaterialWithSubject | null;
 }
 
 export type Database = {
@@ -63,20 +80,17 @@ export type Database = {
         Row: {
           id: string;
           name: string;
-          sort_order: number | null;
-          created_at: string;
+          sort_order: number;
         };
         Insert: {
           id?: string;
           name: string;
-          sort_order?: number | null;
-          created_at?: string;
+          sort_order?: number;
         };
         Update: {
           id?: string;
           name?: string;
-          sort_order?: number | null;
-          created_at?: string;
+          sort_order?: number;
         };
         Relationships: [];
       };
@@ -85,19 +99,16 @@ export type Database = {
           id: string;
           year_id: string;
           name: string;
-          created_at: string;
         };
         Insert: {
           id?: string;
           year_id: string;
           name: string;
-          created_at?: string;
         };
         Update: {
           id?: string;
           year_id?: string;
           name?: string;
-          created_at?: string;
         };
         Relationships: [
           {
@@ -118,7 +129,6 @@ export type Database = {
           year_id: string | null;
           batch_id: string | null;
           created_at: string;
-          updated_at: string;
         };
         Insert: {
           firebase_uid: string;
@@ -128,7 +138,6 @@ export type Database = {
           year_id?: string | null;
           batch_id?: string | null;
           created_at?: string;
-          updated_at?: string;
         };
         Update: {
           firebase_uid?: string;
@@ -138,7 +147,6 @@ export type Database = {
           year_id?: string | null;
           batch_id?: string | null;
           created_at?: string;
-          updated_at?: string;
         };
         Relationships: [
           {
@@ -160,32 +168,29 @@ export type Database = {
       subjects: {
         Row: {
           id: string;
-          name: string;
-          code: string | null;
           year_id: string;
           batch_id: string | null;
-          semester: number | null;
-          description: string | null;
+          code: string;
+          name: string;
+          faculty_uid: string | null;
           created_at: string;
         };
         Insert: {
           id?: string;
-          name: string;
-          code?: string | null;
           year_id: string;
           batch_id?: string | null;
-          semester?: number | null;
-          description?: string | null;
+          code: string;
+          name: string;
+          faculty_uid?: string | null;
           created_at?: string;
         };
         Update: {
           id?: string;
-          name?: string;
-          code?: string | null;
           year_id?: string;
           batch_id?: string | null;
-          semester?: number | null;
-          description?: string | null;
+          code?: string;
+          name?: string;
+          faculty_uid?: string | null;
           created_at?: string;
         };
         Relationships: [
@@ -209,37 +214,49 @@ export type Database = {
         Row: {
           id: string;
           subject_id: string;
+          uploaded_by: string;
           title: string;
           description: string | null;
+          category: MaterialCategory;
+          unit_number: number | null;
           file_url: string;
-          file_name: string | null;
+          file_path: string;
+          file_name: string;
           file_type: string | null;
-          file_size: number | null;
-          uploaded_by: string | null;
+          file_size_bytes: number | null;
+          download_count: number;
           created_at: string;
         };
         Insert: {
           id?: string;
           subject_id: string;
+          uploaded_by: string;
           title: string;
           description?: string | null;
+          category: MaterialCategory;
+          unit_number?: number | null;
           file_url: string;
-          file_name?: string | null;
+          file_path: string;
+          file_name: string;
           file_type?: string | null;
-          file_size?: number | null;
-          uploaded_by?: string | null;
+          file_size_bytes?: number | null;
+          download_count?: number;
           created_at?: string;
         };
         Update: {
           id?: string;
           subject_id?: string;
+          uploaded_by?: string;
           title?: string;
           description?: string | null;
+          category?: MaterialCategory;
+          unit_number?: number | null;
           file_url?: string;
-          file_name?: string | null;
+          file_path?: string;
+          file_name?: string;
           file_type?: string | null;
-          file_size?: number | null;
-          uploaded_by?: string | null;
+          file_size_bytes?: number | null;
+          download_count?: number;
           created_at?: string;
         };
         Relationships: [
@@ -262,26 +279,26 @@ export type Database = {
       bookmarks: {
         Row: {
           id: string;
-          firebase_uid: string;
+          user_uid: string;
           material_id: string;
           created_at: string;
         };
         Insert: {
           id?: string;
-          firebase_uid: string;
+          user_uid: string;
           material_id: string;
           created_at?: string;
         };
         Update: {
           id?: string;
-          firebase_uid?: string;
+          user_uid?: string;
           material_id?: string;
           created_at?: string;
         };
         Relationships: [
           {
-            foreignKeyName: 'bookmarks_firebase_uid_fkey';
-            columns: ['firebase_uid'];
+            foreignKeyName: 'bookmarks_user_uid_fkey';
+            columns: ['user_uid'];
             isOneToOne: false;
             referencedRelation: 'profiles';
             referencedColumns: ['firebase_uid'];
@@ -304,6 +321,7 @@ export type Database = {
     };
     Enums: {
       user_role: UserRole;
+      material_category: MaterialCategory;
     };
     CompositeTypes: {
       [_ in never]: never;

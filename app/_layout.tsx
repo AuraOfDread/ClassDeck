@@ -19,6 +19,7 @@ import 'react-native-reanimated';
 import { useColorScheme } from '@/components/useColorScheme';
 import Colors from '@/constants/Colors';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
+import { BookmarksProvider } from '@/context/BookmarksContext';
 import { isProfileComplete } from '@/lib/profile';
 
 export {
@@ -49,7 +50,9 @@ export default function RootLayout() {
 
   return (
     <AuthProvider>
-      <RootLayoutNav />
+      <BookmarksProvider>
+        <RootLayoutNav />
+      </BookmarksProvider>
     </AuthProvider>
   );
 }
@@ -120,6 +123,17 @@ function RootLayoutNav() {
       <Stack screenOptions={{ headerShown: false }}>
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen name="(auth)" options={{ headerShown: false }} />
+        <Stack.Screen
+          name="subject/[id]"
+          options={{
+            headerShown: true,
+            title: 'Subject',
+            headerStyle: { backgroundColor: palette.surface },
+            headerTintColor: palette.text,
+            headerShadowVisible: false,
+            headerBackButtonDisplayMode: 'minimal',
+          }}
+        />
         <Stack.Screen name="modal" options={{ presentation: 'modal', headerShown: true }} />
         <Stack.Screen name="+not-found" />
       </Stack>
