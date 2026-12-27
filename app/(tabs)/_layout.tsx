@@ -1,66 +1,106 @@
-import { SymbolView } from 'expo-symbols';
-import { Link, Tabs } from 'expo-router';
-import { Platform, Pressable } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { Tabs } from 'expo-router';
+import { Platform, StyleSheet } from 'react-native';
 
-import Colors from '@/constants/Colors';
-import { useColorScheme } from '@/components/useColorScheme';
-import { useClientOnlyValue } from '@/components/useClientOnlyValue';
+import { usePalette } from '@/components/AcademicUI';
+import { useAuth } from '@/context/AuthContext';
 
 export default function TabLayout() {
-  const colorScheme = useColorScheme();
+  const palette = usePalette();
+  const { profile } = useAuth();
+
+  const canUpload = profile?.role === 'faculty' || profile?.role === 'admin';
+  const toIconColor = (color: unknown, focused: boolean) =>
+    typeof color === 'string'
+      ? color
+      : focused
+        ? palette.tabIconSelected
+        : palette.tabIconDefault;
 
   return (
     <Tabs
       screenOptions={{
-        tabBarActiveTintColor: Colors[colorScheme].tint,
-        // Disable the static render of the header on web
-        // to prevent a hydration error in React Navigation v6.
-        headerShown: useClientOnlyValue(false, true),
+        headerShown: true,
+        headerStyle: {
+          backgroundColor: palette.surface,
+          borderBottomColor: palette.border,
+          borderBottomWidth: StyleSheet.hairlineWidth,
+        },
+        headerTitleStyle: {
+          color: palette.text,
+          fontSize: 18,
+          fontWeight: '700',
+        },
+        headerTintColor: palette.text,
+        headerShadowVisible: false,
+        tabBarActiveTintColor: palette.primary,
+        tabBarInactiveTintColor: palette.tabIconDefault,
+        tabBarLabelStyle: {
+          fontSize: 12,
+          fontWeight: '600',
+        },
+        tabBarStyle: {
+          backgroundColor: palette.tabBar,
+          borderTopColor: palette.border,
+          borderTopWidth: StyleSheet.hairlineWidth,
+          height: Platform.OS === 'ios' ? 84 : 64,
+          paddingTop: 6,
+          paddingBottom: Platform.OS === 'ios' ? 24 : 8,
+        },
+        sceneStyle: {
+          backgroundColor: palette.background,
+        },
       }}>
       <Tabs.Screen
         name="index"
         options={{
-          title: 'Tab One',
-          tabBarIcon: ({ color }) => (
-            <SymbolView
-              name={{
-                ios: 'chevron.left.forwardslash.chevron.right',
-                android: 'code',
-                web: 'code',
-              }}
-              tintColor={color}
-              size={28}
+          title: 'Dashboard',
+          headerTitle: 'ClassDeck',
+          tabBarIcon: ({ color, focused, size }) => (
+            <Ionicons
+              name={focused ? 'grid' : 'grid-outline'}
+              size={size - 2}
+              color={toIconColor(color, focused)}
             />
-          ),
-          headerRight: () => (
-            <Link href="/modal" asChild>
-              <Pressable style={{ marginRight: 15 }}>
-                {({ pressed }) => (
-                  <SymbolView
-                    name={{ ios: 'info.circle', android: 'info', web: 'info' }}
-                    size={25}
-                    tintColor={Colors[colorScheme].text}
-                    style={{ opacity: pressed ? 0.5 : 1 }}
-                  />
-                )}
-              </Pressable>
-            </Link>
           ),
         }}
       />
       <Tabs.Screen
-        name="two"
+        name="bookmarks"
         options={{
-          title: 'Tab Two',
-          tabBarIcon: ({ color }) => (
-            <SymbolView
-              name={{
-                ios: 'chevron.left.forwardslash.chevron.right',
-                android: 'code',
-                web: 'code',
-              }}
-              tintColor={color}
-              size={28}
+          title: 'Bookmarks',
+          tabBarIcon: ({ color, focused, size }) => (
+            <Ionicons
+              name={focused ? 'bookmark' : 'bookmark-outline'}
+              size={size - 2}
+              color={toIconColor(color, focused)}
+            />
+          ),
+        }}
+      />
+      <Tabs.Screen
+        name="upload"
+        options={{
+          title: 'Upload',
+          href: canUpload ? undefined : null,
+          tabBarIcon: ({ color, focused, size }) => (
+            <Ionicons
+              name={focused ? 'cloud-upload' : 'cloud-upload-outline'}
+              size={size - 1}
+              color={toIconColor(color, focused)}
+            />
+          ),
+        }}
+      />
+      <Tabs.Screen
+        name="profile"
+        options={{
+          title: 'Profile',
+          tabBarIcon: ({ color, focused, size }) => (
+            <Ionicons
+              name={focused ? 'person' : 'person-outline'}
+              size={size - 2}
+              color={toIconColor(color, focused)}
             />
           ),
         }}
