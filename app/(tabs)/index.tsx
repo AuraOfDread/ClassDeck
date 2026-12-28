@@ -18,11 +18,19 @@ import { MaterialCard } from '@/components/MaterialCard';
 import { useAuth } from '@/context/AuthContext';
 import { useBookmarks } from '@/context/BookmarksContext';
 import { useNotifications } from '@/context/NotificationsContext';
+import { fetchCourses, fetchFacultyCourseIds } from '@/lib/courses';
 import { getCachedMaterialIds, openOrDownloadMaterial } from '@/lib/fileCache';
 import { confirmAction } from '@/lib/format';
-import { canDeleteMaterial, deleteMaterial } from '@/lib/materials';
+import {
+  MATERIAL_SELECT_COLUMNS,
+  canDeleteMaterial,
+  canPinMaterial,
+  deleteMaterial,
+  sortMaterialsPinnedFirst,
+  toggleMaterialPin,
+} from '@/lib/materials';
 import { supabase } from '@/lib/supabase';
-import type { AcademicYear, Batch, Material, Subject } from '@/types/database';
+import type { AcademicYear, Batch, Course, Material, Subject } from '@/types/database';
 
 export default function DashboardScreen() {
   const palette = usePalette();
@@ -33,17 +41,24 @@ export default function DashboardScreen() {
 
   const role = profile?.role ?? 'student';
   const isStudent = role === 'student';
-  const isStaff = role === 'faculty' || role === 'admin';
+  const isFaculty = role === 'faculty';
+  const isAdmin = role === 'admin';
+  const isStaff = isFaculty || isAdmin;
 
+  const [courses, setCourses] = useState<Course[]>([]);
+  const [joinedCourseIds, setJoinedCourseIds] = useState<string[]>([]);
   const [years, setYears] = useState<AcademicYear[]>([]);
   const [batchesById, setBatchesById] = useState<Record<string, Batch>>({});
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [materials, setMaterials] = useState<Material[]>([]);
+
+  const [selectedCourseId, setSelectedCourseId] = useState<string>('joined_or_all');
   const [selectedYearId, setSelectedYearId] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
 
   const [cachedIds, setCachedIds] = useState<Set<string>>(() => new Set());
   const [openingId, setOpeningId] = useState<string | null>(null);
+  const [pinningId, setPinningId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const [loading, setLoading] = useState(true);
@@ -68,13 +83,17 @@ export default function DashboardScreen() {
       setErrorMessage(null);
 
       try {
-        const [yearsRes, batchesRes] = await Promise.all([
+        const [coursesList, yearsRes, batchesRes, facultyCourseIds] = await Promise.all([
+          fetchCourses(),
           supabase
             .from('academic_years')
             .select('id, name, sort_order')
             .order('sort_order', { ascending: true })
             .order('name', { ascending: true }),
           supabase.from('batches').select('id, year_id, name'),
+          profile.role === 'faculty'
+            ? fetchFacultyCourseIds(profile.firebase_uid)
+            : Promise.resolve([] as string[]),
         ]);
 
         if (yearsRes.error) {
@@ -84,7 +103,10 @@ export default function DashboardScreen() {
           throw new Error(batchesRes.error.message);
         }
 
+        setCourses(coursesList);
+        setJoinedCourseIds(facultyCourseIds);
         setYears((yearsRes.data as AcademicYear[] | null) ?? []);
+
         const batchMap: Record<string, Batch> = {};
         for (const b of (batchesRes.data as Batch[] | null) ?? []) {
           batchMap[b.id] = b;
@@ -94,10 +116,11 @@ export default function DashboardScreen() {
         let subjectsList: Subject[] = [];
 
         if (profile.role === 'student') {
-          if (profile.year_id && profile.batch_id) {
+          if (profile.course_id && profile.year_id && profile.batch_id) {
             const { data: studentSubjects, error: subjError } = await supabase
               .from('subjects')
-              .select('id, year_id, batch_id, code, name, faculty_uid, created_at')
+              .select('id, course_id, year_id, batch_id, code, name, faculty_uid, created_at')
+              .eq('course_id', profile.course_id)
               .eq('year_id', profile.year_id)
               .or(`batch_id.is.null,batch_id.eq.${profile.batch_id}`)
               .order('code', { ascending: true });
@@ -110,7 +133,7 @@ export default function DashboardScreen() {
         } else {
           const { data: allSubjects, error: subjError } = await supabase
             .from('subjects')
-            .select('id, year_id, batch_id, code, name, faculty_uid, created_at')
+            .select('id, course_id, year_id, batch_id, code, name, faculty_uid, created_at')
             .order('code', { ascending: true });
 
           if (subjError) {
@@ -127,29 +150,27 @@ export default function DashboardScreen() {
           if (subjectIds.length > 0) {
             const { data: matData, error: matError } = await supabase
               .from('materials')
-              .select(
-                'id, subject_id, uploaded_by, title, description, category, unit_number, file_url, file_path, file_name, file_type, file_size_bytes, download_count, created_at'
-              )
+              .select(MATERIAL_SELECT_COLUMNS)
               .in('subject_id', subjectIds)
+              .order('is_pinned', { ascending: false })
               .order('created_at', { ascending: false });
 
             if (matError) {
               throw new Error(matError.message);
             }
-            materialsList = (matData as Material[] | null) ?? [];
+            materialsList = sortMaterialsPinnedFirst((matData as Material[] | null) ?? []);
           }
         } else {
           const { data: matData, error: matError } = await supabase
             .from('materials')
-            .select(
-              'id, subject_id, uploaded_by, title, description, category, unit_number, file_url, file_path, file_name, file_type, file_size_bytes, download_count, created_at'
-            )
+            .select(MATERIAL_SELECT_COLUMNS)
+            .order('is_pinned', { ascending: false })
             .order('created_at', { ascending: false });
 
           if (matError) {
             throw new Error(matError.message);
           }
-          materialsList = (matData as Material[] | null) ?? [];
+          materialsList = sortMaterialsPinnedFirst((matData as Material[] | null) ?? []);
         }
 
         setMaterials(materialsList);
@@ -171,6 +192,14 @@ export default function DashboardScreen() {
     }, [loadDashboard, refreshUnreadCount])
   );
 
+  const coursesById = useMemo(() => {
+    const map: Record<string, Course> = {};
+    for (const c of courses) {
+      map[c.id] = c;
+    }
+    return map;
+  }, [courses]);
+
   const yearsById = useMemo(() => {
     const map: Record<string, AcademicYear> = {};
     for (const y of years) {
@@ -187,6 +216,13 @@ export default function DashboardScreen() {
     return map;
   }, [subjects]);
 
+  const joinedCourses = useMemo(
+    () => courses.filter((c) => joinedCourseIds.includes(c.id)),
+    [courses, joinedCourseIds]
+  );
+
+  const joinedCourseSet = useMemo(() => new Set(joinedCourseIds), [joinedCourseIds]);
+
   const materialCountBySubject = useMemo(() => {
     const counts: Record<string, number> = {};
     for (const m of materials) {
@@ -196,19 +232,35 @@ export default function DashboardScreen() {
   }, [materials]);
 
   const filteredSubjects = useMemo(() => {
-    if (isStudent || selectedYearId === 'all') {
+    if (isStudent) {
       return subjects;
     }
-    return subjects.filter((s) => s.year_id === selectedYearId);
-  }, [isStudent, selectedYearId, subjects]);
+
+    return subjects.filter((s) => {
+      if (selectedYearId !== 'all' && s.year_id !== selectedYearId) {
+        return false;
+      }
+
+      if (selectedCourseId === 'all') {
+        return true;
+      }
+      if (selectedCourseId === 'joined_or_all') {
+        if (isFaculty && joinedCourseSet.size > 0) {
+          return Boolean(s.course_id && joinedCourseSet.has(s.course_id));
+        }
+        return true;
+      }
+      return s.course_id === selectedCourseId;
+    });
+  }, [isFaculty, isStudent, joinedCourseSet, selectedCourseId, selectedYearId, subjects]);
 
   const scopedMaterials = useMemo(() => {
-    if (isStudent || selectedYearId === 'all') {
+    if (isStudent) {
       return materials;
     }
     const allowedSubjectIds = new Set(filteredSubjects.map((s) => s.id));
     return materials.filter((m) => allowedSubjectIds.has(m.subject_id));
-  }, [filteredSubjects, isStudent, materials, selectedYearId]);
+  }, [filteredSubjects, isStudent, materials]);
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
 
@@ -231,16 +283,19 @@ export default function DashboardScreen() {
     });
   }, [normalizedQuery, scopedMaterials, subjectsById]);
 
-  const recentUploads = useMemo(() => scopedMaterials.slice(0, 5), [scopedMaterials]);
+  const recentUploads = useMemo(() => scopedMaterials.slice(0, 6), [scopedMaterials]);
 
   const staffStats = useMemo(() => {
-    const totalDownloads = materials.reduce((sum, item) => sum + (item.download_count ?? 0), 0);
+    const totalDownloads = scopedMaterials.reduce(
+      (sum, item) => sum + (item.download_count ?? 0),
+      0
+    );
     return {
-      subjects: subjects.length,
-      materials: materials.length,
+      subjects: filteredSubjects.length,
+      materials: scopedMaterials.length,
       downloads: totalDownloads,
     };
-  }, [materials, subjects.length]);
+  }, [filteredSubjects.length, scopedMaterials]);
 
   const handleOpenSubject = (subjectId: string) => {
     router.push({ pathname: '/subject/[id]', params: { id: subjectId } } as unknown as Href);
@@ -251,6 +306,35 @@ export default function DashboardScreen() {
     const result = await toggleBookmark(materialId);
     if (result.error) {
       setActionBanner({ tone: 'error', message: result.error });
+    }
+  };
+
+  const handleTogglePin = async (material: Material) => {
+    setActionBanner(null);
+    setPinningId(material.id);
+    try {
+      const nextPinned = !material.is_pinned;
+      await toggleMaterialPin(material.id, nextPinned);
+      setMaterials((prev) =>
+        sortMaterialsPinnedFirst(
+          prev.map((item) =>
+            item.id === material.id ? { ...item, is_pinned: nextPinned } : item
+          )
+        )
+      );
+      setActionBanner({
+        tone: 'success',
+        message: nextPinned
+          ? `"${material.title}" pinned to the top.`
+          : `"${material.title}" unpinned.`,
+      });
+    } catch (err) {
+      setActionBanner({
+        tone: 'error',
+        message: err instanceof Error ? err.message : 'Could not update pin status.',
+      });
+    } finally {
+      setPinningId(null);
     }
   };
 
@@ -324,12 +408,15 @@ export default function DashboardScreen() {
 
   const displayName =
     profile?.full_name?.trim() || user?.displayName || user?.email?.split('@')[0] || 'Scholar';
+  const studentCourseCode = profile?.course_id ? coursesById[profile.course_id]?.code : null;
   const studentYearName = profile?.year_id ? yearsById[profile.year_id]?.name : null;
   const studentBatchName = profile?.batch_id ? batchesById[profile.batch_id]?.name : null;
 
   const formatSubjectLabel = (subjectId: string) => {
     const subj = subjectsById[subjectId];
-    return subj ? `${subj.code} · ${subj.name}` : null;
+    if (!subj) return null;
+    const courseCode = subj.course_id ? coursesById[subj.course_id]?.code : null;
+    return courseCode ? `${courseCode} · ${subj.code} · ${subj.name}` : `${subj.code} · ${subj.name}`;
   };
 
   return (
@@ -340,7 +427,10 @@ export default function DashboardScreen() {
       refreshControl={
         <RefreshControl
           refreshing={refreshing}
-          onRefresh={() => loadDashboard(true)}
+          onRefresh={() => {
+            loadDashboard(true);
+            refreshUnreadCount();
+          }}
           tintColor={palette.primary}
           colors={[palette.primary]}
         />
@@ -369,9 +459,10 @@ export default function DashboardScreen() {
                       styles.placementPill,
                       { backgroundColor: palette.surfaceMuted, borderColor: palette.border },
                     ]}>
-                    <Ionicons name="calendar-outline" size={13} color={palette.textSecondary} />
+                    <Ionicons name="school-outline" size={13} color={palette.textSecondary} />
                     <Text style={[styles.placementText, { color: palette.textSecondary }]}>
-                      {studentYearName ?? 'Year'} · {studentBatchName ?? 'Batch'}
+                      {studentCourseCode ?? 'Course'} · {studentYearName ?? 'Year'} ·{' '}
+                      {studentBatchName ?? 'Batch'}
                     </Text>
                   </View>
                 ) : null}
@@ -400,7 +491,113 @@ export default function DashboardScreen() {
         </View>
 
         {errorMessage ? <InlineBanner tone="error" message={errorMessage} /> : null}
-        {actionBanner ? <InlineBanner tone={actionBanner.tone} message={actionBanner.message} /> : null}
+        {actionBanner ? (
+          <InlineBanner tone={actionBanner.tone} message={actionBanner.message} />
+        ) : null}
+
+        {isFaculty ? (
+          <View
+            style={[
+              styles.myCoursesCard,
+              { backgroundColor: palette.surface, borderColor: palette.border },
+            ]}>
+            <View style={styles.myCoursesHeader}>
+              <View style={styles.myCoursesTitleRow}>
+                <Ionicons name="people-outline" size={17} color={palette.roleFaculty} />
+                <Text style={[styles.myCoursesTitle, { color: palette.text }]}>My Courses</Text>
+              </View>
+              <Pressable
+                onPress={() => router.push('/(tabs)/profile' as Href)}
+                style={[styles.manageCoursesBtn, { backgroundColor: palette.surfaceMuted }]}>
+                <Text style={[styles.manageCoursesText, { color: palette.primary }]}>
+                  {joinedCourses.length === 0 ? 'Join Courses' : 'Manage'}
+                </Text>
+                <Ionicons name="chevron-forward" size={14} color={palette.primary} />
+              </Pressable>
+            </View>
+
+            {joinedCourses.length === 0 ? (
+              <Text style={[styles.myCoursesHint, { color: palette.textMuted }]}>
+                You haven&apos;t joined any Course Groups yet. Showing all courses until you join
+                one in Profile.
+              </Text>
+            ) : (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.filterChipsRow}>
+                <Pressable
+                  onPress={() => setSelectedCourseId('joined_or_all')}
+                  style={[
+                    styles.filterChip,
+                    {
+                      backgroundColor:
+                        selectedCourseId === 'joined_or_all' ? palette.primary : palette.background,
+                      borderColor:
+                        selectedCourseId === 'joined_or_all' ? palette.primary : palette.border,
+                    },
+                  ]}>
+                  <Text
+                    style={[
+                      styles.filterChipText,
+                      {
+                        color:
+                          selectedCourseId === 'joined_or_all'
+                            ? palette.primaryText
+                            : palette.textSecondary,
+                      },
+                    ]}>
+                    My Groups ({joinedCourses.length})
+                  </Text>
+                </Pressable>
+                {joinedCourses.map((course) => {
+                  const active = selectedCourseId === course.id;
+                  return (
+                    <Pressable
+                      key={course.id}
+                      onPress={() => setSelectedCourseId(course.id)}
+                      style={[
+                        styles.filterChip,
+                        {
+                          backgroundColor: active ? palette.primary : palette.background,
+                          borderColor: active ? palette.primary : palette.border,
+                        },
+                      ]}>
+                      <Text
+                        style={[
+                          styles.filterChipText,
+                          { color: active ? palette.primaryText : palette.textSecondary },
+                        ]}>
+                        {course.code}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+                <Pressable
+                  onPress={() => setSelectedCourseId('all')}
+                  style={[
+                    styles.filterChip,
+                    {
+                      backgroundColor:
+                        selectedCourseId === 'all' ? palette.primary : palette.background,
+                      borderColor: selectedCourseId === 'all' ? palette.primary : palette.border,
+                    },
+                  ]}>
+                  <Text
+                    style={[
+                      styles.filterChipText,
+                      {
+                        color:
+                          selectedCourseId === 'all' ? palette.primaryText : palette.textSecondary,
+                      },
+                    ]}>
+                    All Courses
+                  </Text>
+                </Pressable>
+              </ScrollView>
+            )}
+          </View>
+        ) : null}
 
         {isStaff ? (
           <>
@@ -497,6 +694,65 @@ export default function DashboardScreen() {
           ) : null}
         </View>
 
+        {isAdmin && courses.length > 0 ? (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.filterChipsRow}>
+            <Pressable
+              onPress={() => setSelectedCourseId('joined_or_all')}
+              style={[
+                styles.filterChip,
+                {
+                  backgroundColor:
+                    selectedCourseId === 'joined_or_all' || selectedCourseId === 'all'
+                      ? palette.accent
+                      : palette.surface,
+                  borderColor:
+                    selectedCourseId === 'joined_or_all' || selectedCourseId === 'all'
+                      ? palette.accent
+                      : palette.border,
+                },
+              ]}>
+              <Text
+                style={[
+                  styles.filterChipText,
+                  {
+                    color:
+                      selectedCourseId === 'joined_or_all' || selectedCourseId === 'all'
+                        ? palette.primaryText
+                        : palette.textSecondary,
+                  },
+                ]}>
+                All Courses
+              </Text>
+            </Pressable>
+            {courses.map((course) => {
+              const active = selectedCourseId === course.id;
+              return (
+                <Pressable
+                  key={course.id}
+                  onPress={() => setSelectedCourseId(course.id)}
+                  style={[
+                    styles.filterChip,
+                    {
+                      backgroundColor: active ? palette.accent : palette.surface,
+                      borderColor: active ? palette.accent : palette.border,
+                    },
+                  ]}>
+                  <Text
+                    style={[
+                      styles.filterChipText,
+                      { color: active ? palette.primaryText : palette.textSecondary },
+                    ]}>
+                    {course.code}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        ) : null}
+
         {isStaff && years.length > 0 ? (
           <ScrollView
             horizontal
@@ -507,18 +763,15 @@ export default function DashboardScreen() {
               style={[
                 styles.filterChip,
                 {
-                  backgroundColor:
-                    selectedYearId === 'all' ? palette.primary : palette.surface,
-                  borderColor:
-                    selectedYearId === 'all' ? palette.primary : palette.border,
+                  backgroundColor: selectedYearId === 'all' ? palette.primary : palette.surface,
+                  borderColor: selectedYearId === 'all' ? palette.primary : palette.border,
                 },
               ]}>
               <Text
                 style={[
                   styles.filterChipText,
                   {
-                    color:
-                      selectedYearId === 'all' ? palette.primaryText : palette.textSecondary,
+                    color: selectedYearId === 'all' ? palette.primaryText : palette.textSecondary,
                   },
                 ]}>
                 All Years
@@ -563,11 +816,9 @@ export default function DashboardScreen() {
           </View>
         ) : normalizedQuery ? (
           <View style={styles.sectionBlock}>
-            <View style={styles.sectionHeaderRow}>
-              <Text style={[styles.sectionTitle, { color: palette.textSecondary }]}>
-                Search Results ({searchResults.length})
-              </Text>
-            </View>
+            <Text style={[styles.sectionTitle, { color: palette.textSecondary }]}>
+              Search Results ({searchResults.length})
+            </Text>
             {searchResults.length === 0 ? (
               <View
                 style={[
@@ -575,7 +826,9 @@ export default function DashboardScreen() {
                   { backgroundColor: palette.surface, borderColor: palette.border },
                 ]}>
                 <Ionicons name="search-outline" size={26} color={palette.textMuted} />
-                <Text style={[styles.emptyTitle, { color: palette.text }]}>No matching materials</Text>
+                <Text style={[styles.emptyTitle, { color: palette.text }]}>
+                  No matching materials
+                </Text>
                 <Text style={[styles.emptySubtitle, { color: palette.textMuted }]}>
                   Try a different title, keyword, or filename.
                 </Text>
@@ -594,6 +847,9 @@ export default function DashboardScreen() {
                     cached={cachedIds.has(item.id)}
                     opening={openingId === item.id}
                     onOpen={() => handleOpenMaterial(item)}
+                    canPin={canPinMaterial(item, profile?.role, profile?.firebase_uid)}
+                    pinning={pinningId === item.id}
+                    onTogglePin={() => handleTogglePin(item)}
                     canDelete={canDeleteMaterial(item, profile?.role, profile?.firebase_uid)}
                     deleting={deletingId === item.id}
                     onDelete={() => handleDeleteMaterial(item)}
@@ -605,11 +861,9 @@ export default function DashboardScreen() {
         ) : (
           <>
             <View style={styles.sectionBlock}>
-              <View style={styles.sectionHeaderRow}>
-                <Text style={[styles.sectionTitle, { color: palette.textSecondary }]}>
-                  {isStudent ? 'Your Subjects' : 'Subjects'} ({filteredSubjects.length})
-                </Text>
-              </View>
+              <Text style={[styles.sectionTitle, { color: palette.textSecondary }]}>
+                {isStudent ? 'Your Subjects' : 'Subjects'} ({filteredSubjects.length})
+              </Text>
 
               {filteredSubjects.length === 0 ? (
                 <View
@@ -623,8 +877,8 @@ export default function DashboardScreen() {
                   </Text>
                   <Text style={[styles.emptySubtitle, { color: palette.textMuted }]}>
                     {isStudent
-                      ? 'Subjects assigned to your year and batch will appear here.'
-                      : 'No subjects match the selected academic year.'}
+                      ? 'Subjects assigned to your course, year, and batch will appear here.'
+                      : 'No subjects match the selected course and year filters.'}
                   </Text>
                 </View>
               ) : (
@@ -635,6 +889,9 @@ export default function DashboardScreen() {
                       ? batchesById[subject.batch_id]?.name ?? 'Batch'
                       : 'All Batches';
                     const yearLabel = yearsById[subject.year_id]?.name;
+                    const courseCode = subject.course_id
+                      ? coursesById[subject.course_id]?.code
+                      : null;
 
                     return (
                       <Pressable
@@ -651,20 +908,26 @@ export default function DashboardScreen() {
                           },
                         ]}>
                         <View style={styles.subjectTopRow}>
-                          <View
-                            style={[
-                              styles.codePill,
-                              { backgroundColor: palette.primarySoft },
-                            ]}>
-                            <Text style={[styles.codePillText, { color: palette.primary }]}>
-                              {subject.code}
-                            </Text>
+                          <View style={styles.subjectPillsLeft}>
+                            <View
+                              style={[styles.codePill, { backgroundColor: palette.primarySoft }]}>
+                              <Text style={[styles.codePillText, { color: palette.primary }]}>
+                                {subject.code}
+                              </Text>
+                            </View>
+                            {courseCode ? (
+                              <View
+                                style={[
+                                  styles.courseMiniPill,
+                                  { backgroundColor: palette.accentSoft },
+                                ]}>
+                                <Text style={[styles.courseMiniText, { color: palette.accent }]}>
+                                  {courseCode}
+                                </Text>
+                              </View>
+                            ) : null}
                           </View>
-                          <Ionicons
-                            name="chevron-forward"
-                            size={17}
-                            color={palette.textMuted}
-                          />
+                          <Ionicons name="chevron-forward" size={17} color={palette.textMuted} />
                         </View>
 
                         <Text style={[styles.subjectName, { color: palette.text }]} numberOfLines={2}>
@@ -673,20 +936,13 @@ export default function DashboardScreen() {
 
                         <View style={styles.subjectMetaRow}>
                           <View
-                            style={[
-                              styles.countBadge,
-                              { backgroundColor: palette.surfaceMuted },
-                            ]}>
+                            style={[styles.countBadge, { backgroundColor: palette.surfaceMuted }]}>
                             <Ionicons
                               name="documents-outline"
                               size={12}
                               color={palette.textSecondary}
                             />
-                            <Text
-                              style={[
-                                styles.countBadgeText,
-                                { color: palette.textSecondary },
-                              ]}>
+                            <Text style={[styles.countBadgeText, { color: palette.textSecondary }]}>
                               {count} {count === 1 ? 'file' : 'files'}
                             </Text>
                           </View>
@@ -708,11 +964,9 @@ export default function DashboardScreen() {
             </View>
 
             <View style={styles.sectionBlock}>
-              <View style={styles.sectionHeaderRow}>
-                <Text style={[styles.sectionTitle, { color: palette.textSecondary }]}>
-                  Recent Uploads
-                </Text>
-              </View>
+              <Text style={[styles.sectionTitle, { color: palette.textSecondary }]}>
+                Recent &amp; Pinned Uploads
+              </Text>
 
               {recentUploads.length === 0 ? (
                 <View
@@ -744,6 +998,9 @@ export default function DashboardScreen() {
                       cached={cachedIds.has(item.id)}
                       opening={openingId === item.id}
                       onOpen={() => handleOpenMaterial(item)}
+                      canPin={canPinMaterial(item, profile?.role, profile?.firebase_uid)}
+                      pinning={pinningId === item.id}
+                      onTogglePin={() => handleTogglePin(item)}
                       canDelete={canDeleteMaterial(item, profile?.role, profile?.firebase_uid)}
                       deleting={deletingId === item.id}
                       onDelete={() => handleDeleteMaterial(item)}
@@ -760,13 +1017,8 @@ export default function DashboardScreen() {
 }
 
 const styles = StyleSheet.create({
-  flex: {
-    flex: 1,
-  },
-  scrollContent: {
-    padding: 16,
-    paddingBottom: 32,
-  },
+  flex: { flex: 1 },
+  scrollContent: { padding: 16, paddingBottom: 32 },
   container: {
     width: '100%',
     maxWidth: 960,
@@ -788,21 +1040,14 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 12,
   },
-  welcomeTextCol: {
-    flex: 1,
-    gap: 3,
-  },
+  welcomeTextCol: { flex: 1, gap: 3 },
   greeting: {
     fontSize: 12,
     fontWeight: '700',
     textTransform: 'uppercase',
     letterSpacing: 0.6,
   },
-  name: {
-    fontSize: 24,
-    fontWeight: '700',
-    letterSpacing: -0.5,
-  },
+  name: { fontSize: 24, fontWeight: '700', letterSpacing: -0.5 },
   badgeRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -819,10 +1064,7 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     borderWidth: 1,
   },
-  placementText: {
-    fontSize: 12,
-    fontWeight: '600',
-  },
+  placementText: { fontSize: 12, fontWeight: '600' },
   refreshIconBtn: {
     width: 38,
     height: 38,
@@ -831,10 +1073,35 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  statsRow: {
-    flexDirection: 'row',
+  myCoursesCard: {
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 14,
     gap: 10,
   },
+  myCoursesHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  myCoursesTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  myCoursesTitle: { fontSize: 15, fontWeight: '700' },
+  manageCoursesBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
+  manageCoursesText: { fontSize: 12, fontWeight: '700' },
+  myCoursesHint: { fontSize: 12, lineHeight: 18 },
+  statsRow: { flexDirection: 'row', gap: 10 },
   statCard: {
     flex: 1,
     borderRadius: 15,
@@ -849,15 +1116,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  statValue: {
-    fontSize: 22,
-    fontWeight: '800',
-    letterSpacing: -0.5,
-  },
-  statLabel: {
-    fontSize: 12,
-    fontWeight: '600',
-  },
+  statValue: { fontSize: 22, fontWeight: '800', letterSpacing: -0.5 },
+  statLabel: { fontSize: 12, fontWeight: '600' },
   uploadCta: {
     minHeight: 48,
     borderRadius: 13,
@@ -867,10 +1127,7 @@ const styles = StyleSheet.create({
     gap: 9,
     paddingHorizontal: 16,
   },
-  uploadCtaText: {
-    fontSize: 15,
-    fontWeight: '700',
-  },
+  uploadCtaText: { fontSize: 15, fontWeight: '700' },
   searchBar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -886,20 +1143,14 @@ const styles = StyleSheet.create({
     paddingVertical: Platform.OS === 'ios' ? 11 : 9,
     ...(Platform.OS === 'web' ? ({ outlineStyle: 'none' } as object) : {}),
   },
-  filterChipsRow: {
-    gap: 8,
-    paddingVertical: 2,
-  },
+  filterChipsRow: { gap: 8, paddingVertical: 2 },
   filterChip: {
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 999,
     borderWidth: 1,
   },
-  filterChipText: {
-    fontSize: 13,
-    fontWeight: '600',
-  },
+  filterChipText: { fontSize: 13, fontWeight: '600' },
   loadingCard: {
     borderRadius: 16,
     borderWidth: 1,
@@ -908,30 +1159,16 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 10,
   },
-  loadingText: {
-    fontSize: 13,
-    fontWeight: '500',
-  },
-  sectionBlock: {
-    gap: 10,
-  },
-  sectionHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 2,
-  },
+  loadingText: { fontSize: 13, fontWeight: '500' },
+  sectionBlock: { gap: 10 },
   sectionTitle: {
     fontSize: 13,
     fontWeight: '700',
     textTransform: 'uppercase',
     letterSpacing: 0.6,
+    paddingHorizontal: 2,
   },
-  subjectsGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 10,
-  },
+  subjectsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   subjectCard: {
     width: Platform.OS === 'web' ? '48.8%' : '100%',
     flexGrow: 1,
@@ -951,21 +1188,12 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 8,
   },
-  codePill: {
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: 8,
-  },
-  codePillText: {
-    fontSize: 12,
-    fontWeight: '800',
-    letterSpacing: 0.4,
-  },
-  subjectName: {
-    fontSize: 16,
-    fontWeight: '700',
-    lineHeight: 21,
-  },
+  subjectPillsLeft: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
+  codePill: { paddingHorizontal: 9, paddingVertical: 4, borderRadius: 8 },
+  codePillText: { fontSize: 12, fontWeight: '800', letterSpacing: 0.4 },
+  courseMiniPill: { paddingHorizontal: 7, paddingVertical: 3, borderRadius: 999 },
+  courseMiniText: { fontSize: 11, fontWeight: '700' },
+  subjectName: { fontSize: 16, fontWeight: '700', lineHeight: 21 },
   subjectMetaRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -981,17 +1209,9 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
     borderRadius: 999,
   },
-  countBadgeText: {
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  subjectSubMeta: {
-    fontSize: 12,
-    fontWeight: '500',
-  },
-  listGap: {
-    gap: 12,
-  },
+  countBadgeText: { fontSize: 12, fontWeight: '600' },
+  subjectSubMeta: { fontSize: 12, fontWeight: '500' },
+  listGap: { gap: 12 },
   emptyBox: {
     borderRadius: 16,
     borderWidth: 1,
@@ -1000,11 +1220,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 7,
   },
-  emptyTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    textAlign: 'center',
-  },
+  emptyTitle: { fontSize: 16, fontWeight: '700', textAlign: 'center' },
   emptySubtitle: {
     fontSize: 13,
     lineHeight: 19,

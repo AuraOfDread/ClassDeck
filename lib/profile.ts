@@ -14,7 +14,7 @@ export function isProfileComplete(profile: Profile | null): boolean {
     return false;
   }
   if (profile.role === 'student') {
-    return Boolean(profile.year_id && profile.batch_id);
+    return Boolean(profile.course_id && profile.year_id && profile.batch_id);
   }
   return true;
 }

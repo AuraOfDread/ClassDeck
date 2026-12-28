@@ -17,7 +17,12 @@ import { useAuth } from '@/context/AuthContext';
 import { useBookmarks } from '@/context/BookmarksContext';
 import { getCachedMaterialIds, openOrDownloadMaterial } from '@/lib/fileCache';
 import { confirmAction } from '@/lib/format';
-import { canDeleteMaterial, deleteMaterial } from '@/lib/materials';
+import {
+  canDeleteMaterial,
+  canPinMaterial,
+  deleteMaterial,
+  toggleMaterialPin,
+} from '@/lib/materials';
 import { supabase } from '@/lib/supabase';
 import type { BookmarkWithMaterial, Material } from '@/types/database';
 
@@ -30,6 +35,7 @@ export default function BookmarksScreen() {
   const [bookmarks, setBookmarks] = useState<BookmarkWithMaterial[]>([]);
   const [cachedIds, setCachedIds] = useState<Set<string>>(() => new Set());
   const [openingId, setOpeningId] = useState<string | null>(null);
+  const [pinningId, setPinningId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const [loading, setLoading] = useState(true);
@@ -77,9 +83,11 @@ export default function BookmarksScreen() {
                 file_type,
                 file_size_bytes,
                 download_count,
+                is_pinned,
                 created_at,
                 subjects (
                   id,
+                  course_id,
                   year_id,
                   batch_id,
                   code,
@@ -101,9 +109,7 @@ export default function BookmarksScreen() {
           (row) => row.materials !== null
         );
         setBookmarks(rows);
-        setCachedIds(
-          getCachedMaterialIds(rows.map((row) => row.materials!).filter(Boolean))
-        );
+        setCachedIds(getCachedMaterialIds(rows.map((row) => row.materials!).filter(Boolean)));
       } catch (err) {
         setErrorMessage(err instanceof Error ? err.message : 'Unable to load bookmarks.');
       } finally {
@@ -120,10 +126,8 @@ export default function BookmarksScreen() {
     }, [loadBookmarks])
   );
 
-  // Immediately reflect toggles made on Dashboard, Subject Detail, or this screen.
   const visibleBookmarks = useMemo(
-    () =>
-      bookmarks.filter((row) => row.materials && bookmarkedIds.has(row.materials.id)),
+    () => bookmarks.filter((row) => row.materials && bookmarkedIds.has(row.materials.id)),
     [bookmarkedIds, bookmarks]
   );
 
@@ -132,6 +136,29 @@ export default function BookmarksScreen() {
     const res = await toggleBookmark(materialId);
     if (res.error) {
       setActionBanner({ tone: 'error', message: res.error });
+    }
+  };
+
+  const handleTogglePin = async (material: Material) => {
+    setActionBanner(null);
+    setPinningId(material.id);
+    try {
+      const nextPinned = !material.is_pinned;
+      await toggleMaterialPin(material.id, nextPinned);
+      setBookmarks((prev) =>
+        prev.map((row) =>
+          row.materials && row.materials.id === material.id
+            ? { ...row, materials: { ...row.materials, is_pinned: nextPinned } }
+            : row
+        )
+      );
+    } catch (err) {
+      setActionBanner({
+        tone: 'error',
+        message: err instanceof Error ? err.message : 'Could not update pin status.',
+      });
+    } finally {
+      setPinningId(null);
     }
   };
 
@@ -309,6 +336,9 @@ export default function BookmarksScreen() {
                   cached={cachedIds.has(material.id)}
                   opening={openingId === material.id}
                   onOpen={() => handleOpenMaterial(material)}
+                  canPin={canPinMaterial(material, profile?.role, profile?.firebase_uid)}
+                  pinning={pinningId === material.id}
+                  onTogglePin={() => handleTogglePin(material)}
                   canDelete={canDeleteMaterial(material, profile?.role, profile?.firebase_uid)}
                   deleting={deletingId === material.id}
                   onDelete={() => handleDeleteMaterial(material)}
@@ -323,14 +353,8 @@ export default function BookmarksScreen() {
 }
 
 const styles = StyleSheet.create({
-  flex: {
-    flex: 1,
-  },
-  scrollContent: {
-    flexGrow: 1,
-    padding: 16,
-    paddingBottom: 32,
-  },
+  flex: { flex: 1 },
+  scrollContent: { flexGrow: 1, padding: 16, paddingBottom: 32 },
   container: {
     width: '100%',
     maxWidth: 920,
@@ -343,18 +367,9 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 12,
   },
-  headerText: {
-    flex: 1,
-    gap: 2,
-  },
-  title: {
-    fontSize: 22,
-    fontWeight: '700',
-    letterSpacing: -0.4,
-  },
-  subtitle: {
-    fontSize: 13,
-  },
+  headerText: { flex: 1, gap: 2 },
+  title: { fontSize: 22, fontWeight: '700', letterSpacing: -0.4 },
+  subtitle: { fontSize: 13 },
   refreshBtn: {
     width: 38,
     height: 38,
@@ -371,10 +386,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 10,
   },
-  stateText: {
-    fontSize: 13,
-    fontWeight: '500',
-  },
+  stateText: { fontSize: 13, fontWeight: '500' },
   emptyCard: {
     borderRadius: 20,
     borderWidth: 1,
@@ -394,23 +406,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  emptyTitle: {
-    fontSize: 19,
-    fontWeight: '700',
-    textAlign: 'center',
-  },
+  emptyTitle: { fontSize: 19, fontWeight: '700', textAlign: 'center' },
   emptySubtitle: {
     fontSize: 14,
     lineHeight: 20,
     textAlign: 'center',
     maxWidth: 380,
   },
-  emptyAction: {
-    width: '100%',
-    maxWidth: 230,
-    marginTop: 6,
-  },
-  listGap: {
-    gap: 12,
-  },
+  emptyAction: { width: '100%', maxWidth: 230, marginTop: 6 },
+  listGap: { gap: 12 },
 });

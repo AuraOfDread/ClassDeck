@@ -19,7 +19,14 @@ import { useAuth } from '@/context/AuthContext';
 import { useBookmarks } from '@/context/BookmarksContext';
 import { getCachedMaterialIds, openOrDownloadMaterial } from '@/lib/fileCache';
 import { MATERIAL_CATEGORIES, confirmAction } from '@/lib/format';
-import { canDeleteMaterial, deleteMaterial } from '@/lib/materials';
+import {
+  MATERIAL_SELECT_COLUMNS,
+  canDeleteMaterial,
+  canPinMaterial,
+  deleteMaterial,
+  sortMaterialsPinnedFirst,
+  toggleMaterialPin,
+} from '@/lib/materials';
 import { supabase } from '@/lib/supabase';
 import type { Material, MaterialCategory, Subject } from '@/types/database';
 
@@ -35,6 +42,7 @@ export default function SubjectDetailScreen() {
   const subjectId = Array.isArray(params.id) ? params.id[0] : params.id;
 
   const [subject, setSubject] = useState<Subject | null>(null);
+  const [courseCode, setCourseCode] = useState<string | null>(null);
   const [yearName, setYearName] = useState<string | null>(null);
   const [batchName, setBatchName] = useState<string | null>(null);
   const [materials, setMaterials] = useState<Material[]>([]);
@@ -43,6 +51,7 @@ export default function SubjectDetailScreen() {
   const [searchQuery, setSearchQuery] = useState('');
   const [cachedIds, setCachedIds] = useState<Set<string>>(() => new Set());
   const [openingId, setOpeningId] = useState<string | null>(null);
+  const [pinningId, setPinningId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const [loading, setLoading] = useState(true);
@@ -72,16 +81,14 @@ export default function SubjectDetailScreen() {
         const [subjRes, matRes] = await Promise.all([
           supabase
             .from('subjects')
-            .select('id, year_id, batch_id, code, name, faculty_uid, created_at')
+            .select('id, course_id, year_id, batch_id, code, name, faculty_uid, created_at')
             .eq('id', subjectId)
             .maybeSingle(),
           supabase
             .from('materials')
-            .select(
-              'id, subject_id, uploaded_by, title, description, category, unit_number, file_url, file_path, file_name, file_type, file_size_bytes, download_count, created_at'
-            )
+            .select(MATERIAL_SELECT_COLUMNS)
             .eq('subject_id', subjectId)
-            .order('unit_number', { ascending: true, nullsFirst: false })
+            .order('is_pinned', { ascending: false })
             .order('created_at', { ascending: false }),
         ]);
 
@@ -96,7 +103,14 @@ export default function SubjectDetailScreen() {
         setSubject(loadedSubject);
 
         if (loadedSubject) {
-          const [yearRes, batchRes] = await Promise.all([
+          const [courseRes, yearRes, batchRes] = await Promise.all([
+            loadedSubject.course_id
+              ? supabase
+                  .from('courses')
+                  .select('code')
+                  .eq('id', loadedSubject.course_id)
+                  .maybeSingle()
+              : Promise.resolve({ data: null, error: null }),
             supabase
               .from('academic_years')
               .select('name')
@@ -111,6 +125,7 @@ export default function SubjectDetailScreen() {
               : Promise.resolve({ data: null, error: null }),
           ]);
 
+          setCourseCode(courseRes.data && 'code' in courseRes.data ? courseRes.data.code : null);
           setYearName(yearRes.data && 'name' in yearRes.data ? yearRes.data.name : null);
           setBatchName(
             loadedSubject.batch_id
@@ -120,11 +135,12 @@ export default function SubjectDetailScreen() {
               : 'All Batches'
           );
         } else {
+          setCourseCode(null);
           setYearName(null);
           setBatchName(null);
         }
 
-        const loadedMaterials = (matRes.data as Material[] | null) ?? [];
+        const loadedMaterials = sortMaterialsPinnedFirst((matRes.data as Material[] | null) ?? []);
         setMaterials(loadedMaterials);
         setCachedIds(getCachedMaterialIds(loadedMaterials));
       } catch (err) {
@@ -145,7 +161,7 @@ export default function SubjectDetailScreen() {
 
   const filteredMaterials = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return materials.filter((item) => {
+    const matched = materials.filter((item) => {
       if (categoryFilter !== 'all' && item.category !== categoryFilter) {
         return false;
       }
@@ -155,6 +171,7 @@ export default function SubjectDetailScreen() {
       const haystack = `${item.title} ${item.description ?? ''} ${item.file_name}`.toLowerCase();
       return haystack.includes(q);
     });
+    return sortMaterialsPinnedFirst(matched);
   }, [categoryFilter, materials, searchQuery]);
 
   const totalDownloads = useMemo(
@@ -167,6 +184,35 @@ export default function SubjectDetailScreen() {
     const res = await toggleBookmark(materialId);
     if (res.error) {
       setActionBanner({ tone: 'error', message: res.error });
+    }
+  };
+
+  const handleTogglePin = async (material: Material) => {
+    setActionBanner(null);
+    setPinningId(material.id);
+    try {
+      const nextPinned = !material.is_pinned;
+      await toggleMaterialPin(material.id, nextPinned);
+      setMaterials((prev) =>
+        sortMaterialsPinnedFirst(
+          prev.map((item) =>
+            item.id === material.id ? { ...item, is_pinned: nextPinned } : item
+          )
+        )
+      );
+      setActionBanner({
+        tone: 'success',
+        message: nextPinned
+          ? `"${material.title}" pinned as exam-important.`
+          : `"${material.title}" unpinned.`,
+      });
+    } catch (err) {
+      setActionBanner({
+        tone: 'error',
+        message: err instanceof Error ? err.message : 'Could not update pin status.',
+      });
+    } finally {
+      setPinningId(null);
     }
   };
 
@@ -321,6 +367,13 @@ export default function SubjectDetailScreen() {
                   </View>
 
                   <View style={styles.headerMetaPills}>
+                    {courseCode ? (
+                      <View style={[styles.metaPill, { backgroundColor: palette.accentSoft }]}>
+                        <Text style={[styles.metaPillText, { color: palette.accent }]}>
+                          {courseCode}
+                        </Text>
+                      </View>
+                    ) : null}
                     {yearName ? (
                       <View style={[styles.metaPill, { backgroundColor: palette.surfaceMuted }]}>
                         <Text style={[styles.metaPillText, { color: palette.textSecondary }]}>
@@ -356,10 +409,7 @@ export default function SubjectDetailScreen() {
                   {canUpload ? (
                     <Pressable
                       onPress={() => router.push('/(tabs)/upload' as Href)}
-                      style={[
-                        styles.quickUploadBtn,
-                        { backgroundColor: palette.primarySoft },
-                      ]}>
+                      style={[styles.quickUploadBtn, { backgroundColor: palette.primarySoft }]}>
                       <Ionicons name="cloud-upload-outline" size={14} color={palette.primary} />
                       <Text style={[styles.quickUploadText, { color: palette.primary }]}>
                         Upload
@@ -406,8 +456,7 @@ export default function SubjectDetailScreen() {
                     {
                       backgroundColor:
                         categoryFilter === 'all' ? palette.primary : palette.surface,
-                      borderColor:
-                        categoryFilter === 'all' ? palette.primary : palette.border,
+                      borderColor: categoryFilter === 'all' ? palette.primary : palette.border,
                     },
                   ]}>
                   <Text
@@ -415,9 +464,7 @@ export default function SubjectDetailScreen() {
                       styles.chipText,
                       {
                         color:
-                          categoryFilter === 'all'
-                            ? palette.primaryText
-                            : palette.textSecondary,
+                          categoryFilter === 'all' ? palette.primaryText : palette.textSecondary,
                       },
                     ]}>
                     All
@@ -476,6 +523,9 @@ export default function SubjectDetailScreen() {
                       cached={cachedIds.has(item.id)}
                       opening={openingId === item.id}
                       onOpen={() => handleOpenMaterial(item)}
+                      canPin={canPinMaterial(item, profile?.role, profile?.firebase_uid)}
+                      pinning={pinningId === item.id}
+                      onTogglePin={() => handleTogglePin(item)}
                       canDelete={canDeleteMaterial(item, profile?.role, profile?.firebase_uid)}
                       deleting={deletingId === item.id}
                       onDelete={() => handleDeleteMaterial(item)}
@@ -492,13 +542,8 @@ export default function SubjectDetailScreen() {
 }
 
 const styles = StyleSheet.create({
-  flex: {
-    flex: 1,
-  },
-  scrollContent: {
-    padding: 16,
-    paddingBottom: 32,
-  },
+  flex: { flex: 1 },
+  scrollContent: { padding: 16, paddingBottom: 32 },
   container: {
     width: '100%',
     maxWidth: 920,
@@ -522,36 +567,12 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: 8,
   },
-  codePill: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 8,
-  },
-  codePillText: {
-    fontSize: 12,
-    fontWeight: '800',
-    letterSpacing: 0.4,
-  },
-  headerMetaPills: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-  },
-  metaPill: {
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: 999,
-  },
-  metaPillText: {
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  subjectTitle: {
-    fontSize: 22,
-    fontWeight: '700',
-    letterSpacing: -0.4,
-    lineHeight: 28,
-  },
+  codePill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8 },
+  codePillText: { fontSize: 12, fontWeight: '800', letterSpacing: 0.4 },
+  headerMetaPills: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  metaPill: { paddingHorizontal: 9, paddingVertical: 4, borderRadius: 999 },
+  metaPillText: { fontSize: 12, fontWeight: '600' },
+  subjectTitle: { fontSize: 22, fontWeight: '700', letterSpacing: -0.4, lineHeight: 28 },
   summaryRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -559,15 +580,8 @@ const styles = StyleSheet.create({
     gap: 14,
     paddingTop: 2,
   },
-  summaryItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-  },
-  summaryText: {
-    fontSize: 13,
-    fontWeight: '600',
-  },
+  summaryItem: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  summaryText: { fontSize: 13, fontWeight: '600' },
   quickUploadBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -577,10 +591,7 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     marginLeft: 'auto',
   },
-  quickUploadText: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
+  quickUploadText: { fontSize: 12, fontWeight: '700' },
   searchBar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -596,20 +607,9 @@ const styles = StyleSheet.create({
     paddingVertical: Platform.OS === 'ios' ? 11 : 9,
     ...(Platform.OS === 'web' ? ({ outlineStyle: 'none' } as object) : {}),
   },
-  chipsRow: {
-    gap: 8,
-    paddingVertical: 2,
-  },
-  chip: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 999,
-    borderWidth: 1,
-  },
-  chipText: {
-    fontSize: 13,
-    fontWeight: '600',
-  },
+  chipsRow: { gap: 8, paddingVertical: 2 },
+  chip: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999, borderWidth: 1 },
+  chipText: { fontSize: 13, fontWeight: '600' },
   stateCard: {
     borderRadius: 16,
     borderWidth: 1,
@@ -618,27 +618,14 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 8,
   },
-  stateText: {
-    fontSize: 13,
-    fontWeight: '500',
-  },
-  emptyTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    textAlign: 'center',
-  },
+  stateText: { fontSize: 13, fontWeight: '500' },
+  emptyTitle: { fontSize: 16, fontWeight: '700', textAlign: 'center' },
   emptySubtitle: {
     fontSize: 13,
     lineHeight: 19,
     textAlign: 'center',
     maxWidth: 360,
   },
-  buttonWrap: {
-    width: '100%',
-    maxWidth: 260,
-    marginTop: 6,
-  },
-  listGap: {
-    gap: 12,
-  },
+  buttonWrap: { width: '100%', maxWidth: 260, marginTop: 6 },
+  listGap: { gap: 12 },
 });

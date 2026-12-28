@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getApp, getApps, initializeApp, type FirebaseOptions } from 'firebase/app';
 import * as FirebaseAuth from 'firebase/auth';
-import type { Auth, Persistence } from 'firebase/auth';
+import type { Auth, AuthProvider, Persistence, UserCredential } from 'firebase/auth';
 import { Platform } from 'react-native';
 
 type AsyncStorageAdapter = {
@@ -12,12 +12,23 @@ type AsyncStorageAdapter = {
 
 type ReactNativePersistenceFactory = (storage: AsyncStorageAdapter) => Persistence;
 
+type PopupResolver = unknown;
+
 type PlatformFirebaseAuth = Omit<
   typeof FirebaseAuth,
-  'browserLocalPersistence' | 'getReactNativePersistence'
+  | 'browserLocalPersistence'
+  | 'browserPopupRedirectResolver'
+  | 'getReactNativePersistence'
+  | 'signInWithPopup'
 > & {
   browserLocalPersistence?: Persistence;
+  browserPopupRedirectResolver?: PopupResolver;
   getReactNativePersistence?: ReactNativePersistenceFactory;
+  signInWithPopup?: (
+    auth: Auth,
+    provider: AuthProvider,
+    resolver?: PopupResolver
+  ) => Promise<UserCredential>;
 };
 
 const authModule = FirebaseAuth as PlatformFirebaseAuth;
@@ -35,9 +46,16 @@ export const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfi
 function initFirebaseAuth(): Auth {
   if (Platform.OS === 'web') {
     try {
-      return authModule.browserLocalPersistence
-        ? authModule.initializeAuth(app, { persistence: authModule.browserLocalPersistence })
-        : authModule.getAuth(app);
+      if (authModule.browserLocalPersistence) {
+        const deps: Record<string, unknown> = {
+          persistence: authModule.browserLocalPersistence,
+        };
+        if (authModule.browserPopupRedirectResolver) {
+          deps.popupRedirectResolver = authModule.browserPopupRedirectResolver;
+        }
+        return authModule.initializeAuth(app, deps as FirebaseAuth.Dependencies);
+      }
+      return authModule.getAuth(app);
     } catch {
       return authModule.getAuth(app);
     }
@@ -56,3 +74,24 @@ function initFirebaseAuth(): Auth {
 }
 
 export const auth = initFirebaseAuth();
+
+export async function signInWithGoogleWeb(): Promise<UserCredential> {
+  if (Platform.OS !== 'web') {
+    throw new Error(
+      'Direct Google Sign-In popup is only available on Web. On Expo Go, please use Email & Password.'
+    );
+  }
+
+  if (typeof authModule.signInWithPopup !== 'function') {
+    throw new Error('Google Sign-In is unavailable in this Firebase Auth build.');
+  }
+
+  const provider = new authModule.GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+
+  return authModule.signInWithPopup(
+    auth,
+    provider,
+    authModule.browserPopupRedirectResolver
+  );
+}

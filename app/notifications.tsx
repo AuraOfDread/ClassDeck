@@ -19,10 +19,11 @@ import {
 } from '@/components/AcademicUI';
 import { useAuth } from '@/context/AuthContext';
 import { useNotifications } from '@/context/NotificationsContext';
+import { fetchCourses } from '@/lib/courses';
 import { formatUploadDate } from '@/lib/format';
 import { createNotification, fetchNotificationsForProfile } from '@/lib/notifications';
 import { supabase } from '@/lib/supabase';
-import type { AcademicYear, Batch, Notification } from '@/types/database';
+import type { AcademicYear, Batch, Course, Notification } from '@/types/database';
 
 function formatRelativeTime(iso: string): string {
   const date = new Date(iso);
@@ -48,13 +49,15 @@ export default function NotificationsScreen() {
 
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [previousSeenAt, setPreviousSeenAt] = useState<string | null>(null);
+  const [courses, setCourses] = useState<Course[]>([]);
   const [years, setYears] = useState<AcademicYear[]>([]);
   const [batches, setBatches] = useState<Batch[]>([]);
 
   const [showComposer, setShowComposer] = useState(false);
   const [annTitle, setAnnTitle] = useState('');
   const [annBody, setAnnBody] = useState('');
-  const [annYearId, setAnnYearId] = useState<string | null>(null); // null = Global
+  const [annCourseId, setAnnCourseId] = useState<string | null>(null); // null = All Courses
+  const [annYearId, setAnnYearId] = useState<string | null>(null); // null = All Years
   const [annBatchId, setAnnBatchId] = useState<string | null>(null); // null = All Batches
   const [posting, setPosting] = useState(false);
 
@@ -80,8 +83,9 @@ export default function NotificationsScreen() {
       setErrorMessage(null);
 
       try {
-        const [rows, yearsRes, batchesRes] = await Promise.all([
+        const [rows, coursesList, yearsRes, batchesRes] = await Promise.all([
           fetchNotificationsForProfile(profile),
+          fetchCourses(),
           supabase
             .from('academic_years')
             .select('id, name, sort_order')
@@ -94,6 +98,7 @@ export default function NotificationsScreen() {
         if (batchesRes.error) throw new Error(batchesRes.error.message);
 
         setNotifications(rows);
+        setCourses(coursesList);
         setYears((yearsRes.data as AcademicYear[] | null) ?? []);
         setBatches((batchesRes.data as Batch[] | null) ?? []);
 
@@ -118,6 +123,12 @@ export default function NotificationsScreen() {
       loadFeed(false, true);
     }, [loadFeed])
   );
+
+  const coursesById = useMemo(() => {
+    const map: Record<string, Course> = {};
+    for (const c of courses) map[c.id] = c;
+    return map;
+  }, [courses]);
 
   const yearsById = useMemo(() => {
     const map: Record<string, AcademicYear> = {};
@@ -154,6 +165,7 @@ export default function NotificationsScreen() {
       const created = await createNotification({
         title: annTitle.trim(),
         body: annBody.trim(),
+        courseId: annCourseId,
         yearId: annYearId,
         batchId: annYearId ? annBatchId : null,
         createdBy: profile.firebase_uid,
@@ -162,6 +174,7 @@ export default function NotificationsScreen() {
       setNotifications((prev) => [created, ...prev]);
       setAnnTitle('');
       setAnnBody('');
+      setAnnCourseId(null);
       setAnnYearId(null);
       setAnnBatchId(null);
       setShowComposer(false);
@@ -178,11 +191,21 @@ export default function NotificationsScreen() {
   };
 
   const getAudienceLabel = (item: Notification): string => {
-    if (!item.year_id) return 'Global · All Users';
-    const yearName = yearsById[item.year_id]?.name ?? 'Year';
-    if (!item.batch_id) return `${yearName} · All Batches`;
-    const batchName = batchesById[item.batch_id]?.name ?? 'Batch';
-    return `${yearName} · ${batchName}`;
+    const parts: string[] = [];
+    if (item.course_id) {
+      parts.push(coursesById[item.course_id]?.code ?? 'Course');
+    }
+    if (item.year_id) {
+      parts.push(yearsById[item.year_id]?.name ?? 'Year');
+      parts.push(item.batch_id ? (batchesById[item.batch_id]?.name ?? 'Batch') : 'All Batches');
+    }
+    if (parts.length === 0) {
+      return 'Global · All Users';
+    }
+    if (!item.year_id) {
+      return `${parts[0]} · All Years`;
+    }
+    return parts.join(' · ');
   };
 
   const wasUnread = (item: Notification): boolean => {
@@ -209,8 +232,8 @@ export default function NotificationsScreen() {
         <View style={styles.topActionsRow}>
           <Text style={[styles.subtitle, { color: palette.textSecondary }]}>
             {isStaff
-              ? 'All class updates and material upload alerts'
-              : 'Updates targeted to your academic year and batch'}
+              ? 'All course alerts, material uploads, and announcements'
+              : 'Alerts targeted to your course, academic year, and batch'}
           </Text>
           {isStaff ? (
             <Pressable
@@ -277,6 +300,55 @@ export default function NotificationsScreen() {
 
             <View style={styles.fieldGroup}>
               <Text style={[styles.fieldLabel, { color: palette.textSecondary }]}>
+                Target course
+              </Text>
+              <View style={styles.chipGrid}>
+                <Pressable
+                  onPress={() => setAnnCourseId(null)}
+                  style={[
+                    styles.chip,
+                    {
+                      backgroundColor:
+                        annCourseId === null ? palette.accentSoft : palette.background,
+                      borderColor: annCourseId === null ? palette.accent : palette.border,
+                    },
+                  ]}>
+                  <Text
+                    style={[
+                      styles.chipText,
+                      { color: annCourseId === null ? palette.accent : palette.textSecondary },
+                    ]}>
+                    All Courses
+                  </Text>
+                </Pressable>
+                {courses.map((c) => {
+                  const selected = annCourseId === c.id;
+                  return (
+                    <Pressable
+                      key={c.id}
+                      onPress={() => setAnnCourseId(c.id)}
+                      style={[
+                        styles.chip,
+                        {
+                          backgroundColor: selected ? palette.accentSoft : palette.background,
+                          borderColor: selected ? palette.accent : palette.border,
+                        },
+                      ]}>
+                      <Text
+                        style={[
+                          styles.chipText,
+                          { color: selected ? palette.accent : palette.textSecondary },
+                        ]}>
+                        {c.code}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+
+            <View style={styles.fieldGroup}>
+              <Text style={[styles.fieldLabel, { color: palette.textSecondary }]}>
                 Target academic year
               </Text>
               <View style={styles.chipGrid}>
@@ -298,7 +370,7 @@ export default function NotificationsScreen() {
                       styles.chipText,
                       { color: annYearId === null ? palette.primary : palette.textSecondary },
                     ]}>
-                    All Years (Global)
+                    All Years
                   </Text>
                 </Pressable>
                 {years.map((y) => {
@@ -462,9 +534,7 @@ export default function NotificationsScreen() {
 
                   <View style={styles.notifBody}>
                     <View style={styles.notifTopRow}>
-                      <Text
-                        style={[styles.notifTitle, { color: palette.text }]}
-                        numberOfLines={2}>
+                      <Text style={[styles.notifTitle, { color: palette.text }]} numberOfLines={2}>
                         {item.title}
                       </Text>
                       {unreadHighlight ? (
@@ -504,10 +574,7 @@ export default function NotificationsScreen() {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  scrollContent: {
-    padding: 16,
-    paddingBottom: 32,
-  },
+  scrollContent: { padding: 16, paddingBottom: 32 },
   container: {
     width: '100%',
     maxWidth: 820,
@@ -531,23 +598,13 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
   },
   announceBtnText: { fontSize: 13, fontWeight: '700' },
-  composerCard: {
-    borderRadius: 16,
-    borderWidth: 1,
-    padding: 16,
-    gap: 14,
-  },
+  composerCard: { borderRadius: 16, borderWidth: 1, padding: 16, gap: 14 },
   composerTitle: { fontSize: 16, fontWeight: '700' },
   multiline: { minHeight: 80, paddingTop: 10 },
   fieldGroup: { gap: 7 },
   fieldLabel: { fontSize: 13, fontWeight: '600' },
   chipGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  chip: {
-    paddingHorizontal: 11,
-    paddingVertical: 8,
-    borderRadius: 10,
-    borderWidth: 1,
-  },
+  chip: { paddingHorizontal: 11, paddingVertical: 8, borderRadius: 10, borderWidth: 1 },
   chipText: { fontSize: 12, fontWeight: '600' },
   listGap: { gap: 10 },
   notifCard: {
@@ -582,11 +639,7 @@ const styles = StyleSheet.create({
     gap: 8,
     marginTop: 2,
   },
-  audiencePill: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 999,
-  },
+  audiencePill: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999 },
   audienceText: { fontSize: 11, fontWeight: '600' },
   timeText: { fontSize: 11, fontWeight: '500' },
   stateCard: {

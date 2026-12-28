@@ -16,7 +16,7 @@ import {
   type ReactNode,
 } from 'react';
 
-import { auth } from '@/lib/firebase';
+import { auth, signInWithGoogleWeb } from '@/lib/firebase';
 import { supabase } from '@/lib/supabase';
 import type { Profile } from '@/types/database';
 
@@ -27,6 +27,7 @@ interface AuthContextValue {
   profileError: string | null;
   signIn: (email: string, password: string) => Promise<void>;
   signUp: (email: string, password: string) => Promise<void>;
+  signInWithGoogle: () => Promise<void>;
   signOut: () => Promise<void>;
   refreshProfile: () => Promise<Profile | null>;
 }
@@ -40,7 +41,7 @@ async function fetchProfileFromSupabase(firebaseUid: string): Promise<{
   try {
     const { data, error } = await supabase
       .from('profiles')
-      .select('firebase_uid, email, full_name, role, year_id, batch_id')
+      .select('firebase_uid, email, full_name, role, course_id, year_id, batch_id, created_at')
       .eq('firebase_uid', firebaseUid)
       .maybeSingle();
 
@@ -102,6 +103,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await createUserWithEmailAndPassword(auth, email.trim(), password);
   }, []);
 
+  const signInWithGoogle = useCallback(async () => {
+    await signInWithGoogleWeb();
+  }, []);
+
   const signOut = useCallback(async () => {
     requestIdRef.current += 1;
     await firebaseSignOut(auth);
@@ -139,10 +144,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       profileError,
       signIn,
       signUp,
+      signInWithGoogle,
       signOut,
       refreshProfile,
     }),
-    [user, profile, loading, profileError, signIn, signUp, signOut, refreshProfile]
+    [user, profile, loading, profileError, signIn, signUp, signInWithGoogle, signOut, refreshProfile]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

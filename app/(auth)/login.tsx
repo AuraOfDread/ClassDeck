@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Link, type Href } from 'expo-router';
 import { sendPasswordResetEmail } from 'firebase/auth';
 import { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import {
   AuthShell,
@@ -17,15 +17,31 @@ import { auth } from '@/lib/firebase';
 
 export default function LoginScreen() {
   const palette = usePalette();
-  const { signIn } = useAuth();
+  const { signIn, signInWithGoogle } = useAuth();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+
+  const busy = submitting || googleLoading || resetting;
+
+  const handleGoogleSignIn = async () => {
+    setErrorMessage(null);
+    setSuccessMessage(null);
+    setGoogleLoading(true);
+    try {
+      await signInWithGoogle();
+    } catch (error) {
+      setErrorMessage(getFirebaseAuthErrorMessage(error));
+    } finally {
+      setGoogleLoading(false);
+    }
+  };
 
   const handleSignIn = async () => {
     setErrorMessage(null);
@@ -103,7 +119,7 @@ export default function LoginScreen() {
         keyboardType="email-address"
         textContentType="emailAddress"
         returnKeyType="next"
-        editable={!submitting && !resetting}
+        editable={!busy}
       />
 
       <FormInput
@@ -118,7 +134,7 @@ export default function LoginScreen() {
         textContentType="password"
         returnKeyType="go"
         onSubmitEditing={handleSignIn}
-        editable={!submitting && !resetting}
+        editable={!busy}
         rightAction={
           <Pressable
             onPress={() => setShowPassword((prev) => !prev)}
@@ -158,8 +174,31 @@ export default function LoginScreen() {
         icon="log-in-outline"
         onPress={handleSignIn}
         loading={submitting}
-        disabled={resetting}
+        disabled={resetting || googleLoading}
       />
+
+      {Platform.OS === 'web' ? (
+        <>
+          <View style={styles.dividerRow}>
+            <View style={[styles.dividerLine, { backgroundColor: palette.border }]} />
+            <Text style={[styles.dividerLabel, { color: palette.textMuted }]}>or</Text>
+            <View style={[styles.dividerLine, { backgroundColor: palette.border }]} />
+          </View>
+
+          <PrimaryButton
+            label="Continue with Google"
+            icon="logo-google"
+            variant="secondary"
+            onPress={handleGoogleSignIn}
+            loading={googleLoading}
+            disabled={submitting || resetting}
+          />
+        </>
+      ) : (
+        <Text style={[styles.nativeOAuthHint, { color: palette.textMuted }]}>
+          Google Sign-In is available on Web. On Expo Go mobile, use Email & Password.
+        </Text>
+      )}
     </AuthShell>
   );
 }
@@ -184,5 +223,26 @@ const styles = StyleSheet.create({
   footerLink: {
     fontSize: 14,
     fontWeight: '700',
+  },
+  dividerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  dividerLine: {
+    flex: 1,
+    height: StyleSheet.hairlineWidth,
+  },
+  dividerLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
+  nativeOAuthHint: {
+    fontSize: 12,
+    lineHeight: 17,
+    textAlign: 'center',
+    marginTop: 2,
   },
 });

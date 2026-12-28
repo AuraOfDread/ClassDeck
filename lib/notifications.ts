@@ -41,21 +41,31 @@ export async function setLastSeenTimestamp(userUid: string, isoTimestamp?: strin
 }
 
 export function isNotificationVisibleToProfile(
-  notification: Pick<Notification, 'year_id' | 'batch_id'>,
-  profile: Pick<Profile, 'role' | 'year_id' | 'batch_id'>
+  notification: Pick<Notification, 'course_id' | 'year_id' | 'batch_id'>,
+  profile: Pick<Profile, 'role' | 'course_id' | 'year_id' | 'batch_id'>
 ): boolean {
   if (profile.role === 'faculty' || profile.role === 'admin') {
     return true;
   }
+
+  // Filter strictly by course_id (null = global across all courses).
+  if (notification.course_id && notification.course_id !== profile.course_id) {
+    return false;
+  }
+
+  // Global notification (no year_id) inside matching course or across all courses.
   if (!notification.year_id) {
     return true;
   }
+
   if (!profile.year_id || notification.year_id !== profile.year_id) {
     return false;
   }
+
   if (!notification.batch_id) {
     return true;
   }
+
   return notification.batch_id === profile.batch_id;
 }
 
@@ -63,22 +73,16 @@ export async function fetchNotificationsForProfile(profile: Profile): Promise<No
   let query = supabase
     .from('notifications')
     .select(
-      'id, title, body, year_id, batch_id, subject_id, material_id, created_by, created_at'
+      'id, title, body, course_id, year_id, batch_id, subject_id, material_id, created_by, created_at'
     )
     .order('created_at', { ascending: false })
     .limit(100);
 
   if (profile.role === 'student') {
-    if (profile.year_id && profile.batch_id) {
-      query = query.or(
-        `year_id.is.null,and(year_id.eq.${profile.year_id},batch_id.is.null),and(year_id.eq.${profile.year_id},batch_id.eq.${profile.batch_id})`
-      );
-    } else if (profile.year_id) {
-      query = query.or(
-        `year_id.is.null,and(year_id.eq.${profile.year_id},batch_id.is.null)`
-      );
+    if (profile.course_id) {
+      query = query.or(`course_id.is.null,course_id.eq.${profile.course_id}`);
     } else {
-      query = query.is('year_id', null);
+      query = query.is('course_id', null);
     }
   }
 
@@ -111,6 +115,7 @@ export function countUnreadNotifications(
 export interface CreateAnnouncementInput {
   title: string;
   body: string;
+  courseId?: string | null;
   yearId?: string | null;
   batchId?: string | null;
   subjectId?: string | null;
@@ -124,6 +129,7 @@ export async function createNotification(input: CreateAnnouncementInput): Promis
     .insert({
       title: input.title.trim(),
       body: input.body.trim(),
+      course_id: input.courseId ?? null,
       year_id: input.yearId ?? null,
       batch_id: input.yearId ? (input.batchId ?? null) : null,
       subject_id: input.subjectId ?? null,
@@ -131,7 +137,7 @@ export async function createNotification(input: CreateAnnouncementInput): Promis
       created_by: input.createdBy,
     })
     .select(
-      'id, title, body, year_id, batch_id, subject_id, material_id, created_by, created_at'
+      'id, title, body, course_id, year_id, batch_id, subject_id, material_id, created_by, created_at'
     )
     .single();
 

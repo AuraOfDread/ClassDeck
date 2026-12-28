@@ -3,11 +3,16 @@ import { File } from 'expo-file-system';
 import { Platform } from 'react-native';
 
 import { removeCachedMaterial } from '@/lib/fileCache';
-import { guessMimeType, MATERIAL_CATEGORIES, sanitizeFileName } from '@/lib/format';
+import { formatFileSize, guessMimeType, MATERIAL_CATEGORIES, sanitizeFileName } from '@/lib/format';
 import { supabase } from '@/lib/supabase';
 import type { Material, MaterialCategory } from '@/types/database';
 
 export const STUDY_MATERIALS_BUCKET = 'study-materials';
+export const MAX_UPLOAD_SIZE_BYTES = 20 * 1024 * 1024; // 20 MB
+export const MAX_UPLOAD_SIZE_LABEL = '20 MB';
+
+export const MATERIAL_SELECT_COLUMNS =
+  'id, subject_id, uploaded_by, title, description, category, unit_number, file_url, file_path, file_name, file_type, file_size_bytes, download_count, is_pinned, created_at';
 
 export const ALLOWED_DOCUMENT_MIME_TYPES = [
   'application/pdf',
@@ -18,6 +23,27 @@ export const ALLOWED_DOCUMENT_MIME_TYPES = [
   'image/png',
   'image/jpeg',
 ];
+
+export function validateFileSizeLimit(bytes?: number | null): string | null {
+  if (bytes !== null && bytes !== undefined && bytes > MAX_UPLOAD_SIZE_BYTES) {
+    return `File is ${formatFileSize(bytes)}. Maximum allowed upload size is ${MAX_UPLOAD_SIZE_LABEL}.`;
+  }
+  return null;
+}
+
+export function sortMaterialsPinnedFirst<T extends Pick<Material, 'is_pinned' | 'created_at'>>(
+  items: T[]
+): T[] {
+  return [...items].sort((a, b) => {
+    const pinDiff = Number(Boolean(b.is_pinned)) - Number(Boolean(a.is_pinned));
+    if (pinDiff !== 0) {
+      return pinDiff;
+    }
+    const aTime = a.created_at ? new Date(a.created_at).getTime() : 0;
+    const bTime = b.created_at ? new Date(b.created_at).getTime() : 0;
+    return bTime - aTime;
+  });
+}
 
 async function readAssetBytes(asset: DocumentPickerAsset): Promise<ArrayBuffer> {
   if (Platform.OS === 'web') {
@@ -81,6 +107,11 @@ export async function uploadMaterial({
   asset,
   onProgress,
 }: UploadMaterialInput): Promise<Material> {
+  const preCheckError = validateFileSizeLimit(asset.size);
+  if (preCheckError) {
+    throw new Error(preCheckError);
+  }
+
   onProgress?.('Preparing file...');
 
   const sanitizedName = sanitizeFileName(asset.name);
@@ -88,6 +119,11 @@ export async function uploadMaterial({
   const contentType = guessMimeType(asset.name, asset.mimeType);
   const fileBuffer = await readAssetBytes(asset);
   const fileSizeBytes = fileBuffer.byteLength;
+
+  const sizeError = validateFileSizeLimit(fileSizeBytes);
+  if (sizeError) {
+    throw new Error(sizeError);
+  }
 
   onProgress?.('Uploading to storage...');
 
@@ -125,25 +161,23 @@ export async function uploadMaterial({
       file_type: contentType,
       file_size_bytes: fileSizeBytes,
       download_count: 0,
+      is_pinned: false,
     })
-    .select(
-      'id, subject_id, uploaded_by, title, description, category, unit_number, file_url, file_path, file_name, file_type, file_size_bytes, download_count, created_at'
-    )
+    .select(MATERIAL_SELECT_COLUMNS)
     .single();
 
   if (insertError) {
-    // Attempt to remove orphaned file from storage when DB insert fails.
     await supabase.storage.from(STUDY_MATERIALS_BUCKET).remove([filePath]).catch(() => {});
     throw new Error(`Failed to save material record: ${insertError.message}`);
   }
 
   const inserted = insertedRow as Material;
 
-  // Automatically create a batch-targeted notification; never fail the upload if this errors.
+  // Automatically create a course/year/batch-targeted notification; never fail the upload.
   try {
     const { data: subjectRow } = await supabase
       .from('subjects')
-      .select('code, name, year_id, batch_id')
+      .select('code, name, course_id, year_id, batch_id')
       .eq('id', subjectId)
       .maybeSingle();
 
@@ -154,6 +188,7 @@ export async function uploadMaterial({
       await supabase.from('notifications').insert({
         title: `New ${categoryLabel} in ${subjectRow.code}`,
         body: `${inserted.title} was uploaded for ${subjectRow.name}`,
+        course_id: subjectRow.course_id,
         year_id: subjectRow.year_id,
         batch_id: subjectRow.batch_id,
         subject_id: subjectId,
@@ -192,9 +227,7 @@ export async function updateMaterialMetadata({
       unit_number: unitNumber ?? null,
     })
     .eq('id', id)
-    .select(
-      'id, subject_id, uploaded_by, title, description, category, unit_number, file_url, file_path, file_name, file_type, file_size_bytes, download_count, created_at'
-    )
+    .select(MATERIAL_SELECT_COLUMNS)
     .single();
 
   if (error) {
@@ -202,6 +235,19 @@ export async function updateMaterialMetadata({
   }
 
   return data as Material;
+}
+
+export async function toggleMaterialPin(materialId: string, nextPinned: boolean): Promise<boolean> {
+  const { error } = await supabase
+    .from('materials')
+    .update({ is_pinned: nextPinned })
+    .eq('id', materialId);
+
+  if (error) {
+    throw new Error(`Could not update pin status: ${error.message}`);
+  }
+
+  return nextPinned;
 }
 
 export async function deleteMaterial(
@@ -239,3 +285,5 @@ export function canDeleteMaterial(
   }
   return role === 'faculty' && material.uploaded_by === firebaseUid;
 }
+
+export const canPinMaterial = canDeleteMaterial;

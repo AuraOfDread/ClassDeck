@@ -21,12 +21,18 @@ import {
   usePalette,
 } from '@/components/AcademicUI';
 import { useAuth } from '@/context/AuthContext';
+import {
+  createCourseGroup,
+  fetchCourses,
+  getFacultyInviteCode,
+  updateFacultyInviteCode,
+} from '@/lib/courses';
 import { confirmAction } from '@/lib/format';
 import { getInitials, getRoleLabel } from '@/lib/profile';
 import { supabase } from '@/lib/supabase';
-import type { AcademicYear, Batch, Profile, Subject, UserRole } from '@/types/database';
+import type { AcademicYear, Batch, Course, Profile, Subject, UserRole } from '@/types/database';
 
-type AdminSection = 'subjects' | 'structure' | 'users';
+type AdminSection = 'courses' | 'subjects' | 'structure' | 'users';
 const ROLES: UserRole[] = ['student', 'faculty', 'admin'];
 
 export default function AdminScreen() {
@@ -36,11 +42,16 @@ export default function AdminScreen() {
 
   const isAdmin = profile?.role === 'admin';
 
-  const [section, setSection] = useState<AdminSection>('subjects');
+  const [section, setSection] = useState<AdminSection>('courses');
+  const [courses, setCourses] = useState<Course[]>([]);
   const [years, setYears] = useState<AcademicYear[]>([]);
   const [batches, setBatches] = useState<Batch[]>([]);
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [profiles, setProfiles] = useState<Profile[]>([]);
+
+  const [inviteCode, setInviteCode] = useState('');
+  const [savedInviteCode, setSavedInviteCode] = useState('');
+  const [savingInviteCode, setSavingInviteCode] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -50,10 +61,19 @@ export default function AdminScreen() {
     message: string;
   } | null>(null);
 
+  // Courses form state
+  const [newCourseCode, setNewCourseCode] = useState('');
+  const [newCourseName, setNewCourseName] = useState('');
+  const [newCourseDesc, setNewCourseDesc] = useState('');
+  const [creatingCourse, setCreatingCourse] = useState(false);
+  const [deletingCourseId, setDeletingCourseId] = useState<string | null>(null);
+
   // Subjects form & filter state
+  const [subjectCourseFilter, setSubjectCourseFilter] = useState<string>('all');
   const [subjectYearFilter, setSubjectYearFilter] = useState<string>('all');
+  const [newSubjCourseId, setNewSubjCourseId] = useState<string | null>(null);
   const [newSubjYearId, setNewSubjYearId] = useState<string | null>(null);
-  const [newSubjBatchId, setNewSubjBatchId] = useState<string | null>(null); // null = All Batches
+  const [newSubjBatchId, setNewSubjBatchId] = useState<string | null>(null);
   const [newSubjCode, setNewSubjCode] = useState('');
   const [newSubjName, setNewSubjName] = useState('');
   const [creatingSubject, setCreatingSubject] = useState(false);
@@ -72,6 +92,7 @@ export default function AdminScreen() {
   const [userSearch, setUserSearch] = useState('');
   const [editingUid, setEditingUid] = useState<string | null>(null);
   const [draftRole, setDraftRole] = useState<UserRole>('student');
+  const [draftCourseId, setDraftCourseId] = useState<string | null>(null);
   const [draftYearId, setDraftYearId] = useState<string | null>(null);
   const [draftBatchId, setDraftBatchId] = useState<string | null>(null);
   const [savingUid, setSavingUid] = useState<string | null>(null);
@@ -92,27 +113,34 @@ export default function AdminScreen() {
       setErrorMessage(null);
 
       try {
-        const [yearsRes, batchesRes, subjectsRes, profilesRes] = await Promise.all([
-          supabase
-            .from('academic_years')
-            .select('id, name, sort_order')
-            .order('sort_order', { ascending: true })
-            .order('name', { ascending: true }),
-          supabase.from('batches').select('id, year_id, name').order('name', { ascending: true }),
-          supabase
-            .from('subjects')
-            .select('id, year_id, batch_id, code, name, faculty_uid, created_at')
-            .order('code', { ascending: true }),
-          supabase
-            .from('profiles')
-            .select('firebase_uid, email, full_name, role, year_id, batch_id, created_at')
-            .order('full_name', { ascending: true }),
-        ]);
+        const [coursesList, currentCode, yearsRes, batchesRes, subjectsRes, profilesRes] =
+          await Promise.all([
+            fetchCourses(),
+            getFacultyInviteCode(),
+            supabase
+              .from('academic_years')
+              .select('id, name, sort_order')
+              .order('sort_order', { ascending: true })
+              .order('name', { ascending: true }),
+            supabase.from('batches').select('id, year_id, name').order('name', { ascending: true }),
+            supabase
+              .from('subjects')
+              .select('id, course_id, year_id, batch_id, code, name, faculty_uid, created_at')
+              .order('code', { ascending: true }),
+            supabase
+              .from('profiles')
+              .select('firebase_uid, email, full_name, role, course_id, year_id, batch_id, created_at')
+              .order('full_name', { ascending: true }),
+          ]);
 
         if (yearsRes.error) throw new Error(yearsRes.error.message);
         if (batchesRes.error) throw new Error(batchesRes.error.message);
         if (subjectsRes.error) throw new Error(subjectsRes.error.message);
         if (profilesRes.error) throw new Error(profilesRes.error.message);
+
+        setCourses(coursesList);
+        setInviteCode(currentCode);
+        setSavedInviteCode(currentCode);
 
         const loadedYears = (yearsRes.data as AcademicYear[] | null) ?? [];
         setYears(loadedYears);
@@ -120,6 +148,9 @@ export default function AdminScreen() {
         setSubjects((subjectsRes.data as Subject[] | null) ?? []);
         setProfiles((profilesRes.data as Profile[] | null) ?? []);
 
+        setNewSubjCourseId((prev) =>
+          prev && coursesList.some((c) => c.id === prev) ? prev : (coursesList[0]?.id ?? null)
+        );
         setNewSubjYearId((prev) =>
           prev && loadedYears.some((y) => y.id === prev) ? prev : (loadedYears[0]?.id ?? null)
         );
@@ -140,6 +171,12 @@ export default function AdminScreen() {
       loadAll(false);
     }, [loadAll])
   );
+
+  const coursesById = useMemo(() => {
+    const map: Record<string, Course> = {};
+    for (const c of courses) map[c.id] = c;
+    return map;
+  }, [courses]);
 
   const yearsById = useMemo(() => {
     const map: Record<string, AcademicYear> = {};
@@ -163,21 +200,121 @@ export default function AdminScreen() {
   }, [batches]);
 
   const filteredSubjects = useMemo(() => {
-    if (subjectYearFilter === 'all') return subjects;
-    return subjects.filter((s) => s.year_id === subjectYearFilter);
-  }, [subjectYearFilter, subjects]);
+    return subjects.filter((s) => {
+      if (subjectCourseFilter !== 'all' && s.course_id !== subjectCourseFilter) return false;
+      if (subjectYearFilter !== 'all' && s.year_id !== subjectYearFilter) return false;
+      return true;
+    });
+  }, [subjectCourseFilter, subjectYearFilter, subjects]);
 
   const filteredProfiles = useMemo(() => {
     const q = userSearch.trim().toLowerCase();
     if (!q) return profiles;
-    return profiles.filter((p) =>
-      `${p.full_name} ${p.email} ${p.role}`.toLowerCase().includes(q)
+    return profiles.filter((p) => {
+      const courseCode = p.course_id ? coursesById[p.course_id]?.code ?? '' : '';
+      return `${p.full_name} ${p.email} ${p.role} ${courseCode}`.toLowerCase().includes(q);
+    });
+  }, [coursesById, profiles, userSearch]);
+
+  // --- COURSE & SETTINGS ACTIONS ---
+  const handleSaveInviteCode = async () => {
+    setBanner(null);
+    setSavingInviteCode(true);
+    try {
+      const updated = await updateFacultyInviteCode(inviteCode);
+      setInviteCode(updated);
+      setSavedInviteCode(updated);
+      setBanner({ tone: 'success', message: `Faculty access code updated to "${updated}".` });
+    } catch (err) {
+      setBanner({
+        tone: 'error',
+        message: err instanceof Error ? err.message : 'Could not update faculty access code.',
+      });
+    } finally {
+      setSavingInviteCode(false);
+    }
+  };
+
+  const handleCreateCourse = async () => {
+    setBanner(null);
+    if (!newCourseCode.trim() || !newCourseName.trim()) {
+      setBanner({ tone: 'error', message: 'Both course code and name are required.' });
+      return;
+    }
+
+    setCreatingCourse(true);
+    try {
+      const created = await createCourseGroup({
+        code: newCourseCode,
+        name: newCourseName,
+        description: newCourseDesc,
+        createdBy: profile?.firebase_uid ?? null,
+        autoJoin: false,
+      });
+
+      setCourses((prev) =>
+        [...prev, created].sort((a, b) => a.code.localeCompare(b.code))
+      );
+      setNewCourseCode('');
+      setNewCourseName('');
+      setNewCourseDesc('');
+      if (!newSubjCourseId) setNewSubjCourseId(created.id);
+      setBanner({ tone: 'success', message: `Course ${created.code} created.` });
+    } catch (err) {
+      setBanner({
+        tone: 'error',
+        message: err instanceof Error ? err.message : 'Could not create course.',
+      });
+    } finally {
+      setCreatingCourse(false);
+    }
+  };
+
+  const handleDeleteCourse = async (course: Course) => {
+    const usedBySubjects = subjects.filter((s) => s.course_id === course.id).length;
+    const usedByProfiles = profiles.filter((p) => p.course_id === course.id).length;
+    if (usedBySubjects > 0 || usedByProfiles > 0) {
+      setBanner({
+        tone: 'warning',
+        message: `Cannot delete "${course.code}" while ${usedBySubjects} subject(s) and ${usedByProfiles} user(s) still reference it.`,
+      });
+      return;
+    }
+
+    const confirmed = await confirmAction(
+      'Delete course?',
+      `Permanently remove course "${course.code} · ${course.name}"?`,
+      'Delete'
     );
-  }, [profiles, userSearch]);
+    if (!confirmed) return;
+
+    setBanner(null);
+    setDeletingCourseId(course.id);
+    try {
+      const { error } = await supabase.from('courses').delete().eq('id', course.id);
+      if (error) throw new Error(error.message);
+
+      setCourses((prev) => prev.filter((c) => c.id !== course.id));
+      if (newSubjCourseId === course.id) setNewSubjCourseId(null);
+      if (subjectCourseFilter === course.id) setSubjectCourseFilter('all');
+      setBanner({ tone: 'success', message: `Course ${course.code} deleted.` });
+    } catch (err) {
+      setBanner({
+        tone: 'error',
+        message: err instanceof Error ? err.message : 'Could not delete course.',
+      });
+    } finally {
+      setDeletingCourseId(null);
+    }
+  };
 
   // --- SUBJECT ACTIONS ---
   const handleCreateSubject = async () => {
     setBanner(null);
+    if (!newSubjCourseId) {
+      setBanner({ tone: 'error', message: 'Please select a course for the subject.' });
+      return;
+    }
     if (!newSubjYearId) {
       setBanner({ tone: 'error', message: 'Please select an academic year for the subject.' });
       return;
@@ -194,13 +331,14 @@ export default function AdminScreen() {
       const { data, error } = await supabase
         .from('subjects')
         .insert({
+          course_id: newSubjCourseId,
           year_id: newSubjYearId,
           batch_id: newSubjBatchId,
           code,
           name,
           faculty_uid: null,
         })
-        .select('id, year_id, batch_id, code, name, faculty_uid, created_at')
+        .select('id, course_id, year_id, batch_id, code, name, faculty_uid, created_at')
         .single();
 
       if (error) throw new Error(error.message);
@@ -404,22 +542,24 @@ export default function AdminScreen() {
     setBanner(null);
     setEditingUid(userRow.firebase_uid);
     setDraftRole(userRow.role);
+    setDraftCourseId(userRow.course_id);
     setDraftYearId(userRow.year_id);
     setDraftBatchId(userRow.batch_id);
   };
 
   const handleSaveUser = async (userRow: Profile) => {
     setBanner(null);
-    if (draftRole === 'student' && (!draftYearId || !draftBatchId)) {
+    if (draftRole === 'student' && (!draftCourseId || !draftYearId || !draftBatchId)) {
       setBanner({
         tone: 'error',
-        message: 'Students must have both an Academic Year and a Batch assigned.',
+        message: 'Students must have a Course, Academic Year, and Batch assigned.',
       });
       return;
     }
 
     setSavingUid(userRow.firebase_uid);
     try {
+      const nextCourseId = draftRole === 'student' ? draftCourseId : null;
       const nextYearId = draftRole === 'student' ? draftYearId : null;
       const nextBatchId = draftRole === 'student' ? draftBatchId : null;
 
@@ -427,6 +567,7 @@ export default function AdminScreen() {
         .from('profiles')
         .update({
           role: draftRole,
+          course_id: nextCourseId,
           year_id: nextYearId,
           batch_id: nextBatchId,
         })
@@ -437,7 +578,13 @@ export default function AdminScreen() {
       setProfiles((prev) =>
         prev.map((p) =>
           p.firebase_uid === userRow.firebase_uid
-            ? { ...p, role: draftRole, year_id: nextYearId, batch_id: nextBatchId }
+            ? {
+                ...p,
+                role: draftRole,
+                course_id: nextCourseId,
+                year_id: nextYearId,
+                batch_id: nextBatchId,
+              }
             : p
         )
       );
@@ -482,7 +629,9 @@ export default function AdminScreen() {
     const matchedBatch =
       (currentBatchName
         ? nextYearBatches.find((b) => b.name.toLowerCase() === currentBatchName.toLowerCase())
-        : null) ?? nextYearBatches[0] ?? null;
+        : null) ??
+      nextYearBatches[0] ??
+      null;
 
     if (!matchedBatch) {
       setBanner({
@@ -503,10 +652,7 @@ export default function AdminScreen() {
     try {
       const { error } = await supabase
         .from('profiles')
-        .update({
-          year_id: nextYear.id,
-          batch_id: matchedBatch.id,
-        })
+        .update({ year_id: nextYear.id, batch_id: matchedBatch.id })
         .eq('firebase_uid', userRow.firebase_uid);
 
       if (error) throw new Error(error.message);
@@ -549,8 +695,8 @@ export default function AdminScreen() {
           </View>
           <Text style={[styles.restrictedTitle, { color: palette.text }]}>Admin Access Only</Text>
           <Text style={[styles.restrictedDesc, { color: palette.textSecondary }]}>
-            Managing subjects, academic years, batches, and user roles is restricted to
-            administrators.
+            Managing courses, subjects, academic years, batches, settings, and user roles is
+            restricted to administrators.
           </Text>
           <View style={styles.fullWidth}>
             <PrimaryButton
@@ -584,7 +730,7 @@ export default function AdminScreen() {
           <View style={styles.headerText}>
             <Text style={[styles.pageTitle, { color: palette.text }]}>Admin Console</Text>
             <Text style={[styles.pageSubtitle, { color: palette.textSecondary }]}>
-              Configure subjects, years, batches, and user roles.
+              Configure courses, invite code, subjects, years, batches, and user roles.
             </Text>
           </View>
           <Pressable
@@ -600,13 +746,16 @@ export default function AdminScreen() {
           </Pressable>
         </View>
 
-        <View
-          style={[
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={[
             styles.segmentedControl,
             { backgroundColor: palette.surfaceMuted, borderColor: palette.border },
           ]}>
           {(
             [
+              { key: 'courses', label: 'Courses & Code', icon: 'library-outline' },
               { key: 'subjects', label: 'Subjects', icon: 'book-outline' },
               { key: 'structure', label: 'Years & Batches', icon: 'layers-outline' },
               { key: 'users', label: 'Users & Roles', icon: 'people-outline' },
@@ -638,14 +787,13 @@ export default function AdminScreen() {
                   style={[
                     styles.segmentText,
                     { color: active ? palette.text : palette.textMuted },
-                  ]}
-                  numberOfLines={1}>
+                  ]}>
                   {item.label}
                 </Text>
               </Pressable>
             );
           })}
-        </View>
+        </ScrollView>
 
         {errorMessage ? <InlineBanner tone="error" message={errorMessage} /> : null}
         {banner ? <InlineBanner tone={banner.tone} message={banner.message} /> : null}
@@ -661,6 +809,148 @@ export default function AdminScreen() {
               Loading academic structure...
             </Text>
           </View>
+        ) : section === 'courses' ? (
+          <View style={styles.sectionGap}>
+            <View
+              style={[
+                styles.card,
+                { backgroundColor: palette.surface, borderColor: palette.border },
+              ]}>
+              <View style={styles.settingsHeader}>
+                <View style={[styles.settingsIcon, { backgroundColor: palette.warningSoft }]}>
+                  <Ionicons name="key-outline" size={18} color={palette.warning} />
+                </View>
+                <View style={styles.headerText}>
+                  <Text style={[styles.cardTitle, { color: palette.text }]}>
+                    Faculty Access Code
+                  </Text>
+                  <Text style={[styles.yearMeta, { color: palette.textMuted }]}>
+                    Required during onboarding to claim the Faculty role
+                  </Text>
+                </View>
+              </View>
+
+              <FormInput
+                label="Active invite code (`public.app_settings`)"
+                icon="shield-outline"
+                placeholder="FACULTY2026"
+                value={inviteCode}
+                onChangeText={setInviteCode}
+                autoCapitalize="characters"
+                autoCorrect={false}
+                editable={!savingInviteCode}
+              />
+
+              <PrimaryButton
+                label={
+                  inviteCode.trim().toUpperCase() === savedInviteCode.trim().toUpperCase()
+                    ? 'Invite Code Saved'
+                    : 'Update Invite Code'
+                }
+                icon="save-outline"
+                onPress={handleSaveInviteCode}
+                loading={savingInviteCode}
+                disabled={
+                  inviteCode.trim().length < 4 ||
+                  inviteCode.trim().toUpperCase() === savedInviteCode.trim().toUpperCase()
+                }
+              />
+            </View>
+
+            <View
+              style={[
+                styles.card,
+                { backgroundColor: palette.surface, borderColor: palette.border },
+              ]}>
+              <Text style={[styles.cardTitle, { color: palette.text }]}>Create New Course</Text>
+              <View style={styles.twoColRow}>
+                <View style={styles.flexSmall}>
+                  <FormInput
+                    label="Code *"
+                    placeholder="e.g., BCA"
+                    value={newCourseCode}
+                    onChangeText={setNewCourseCode}
+                    autoCapitalize="characters"
+                    editable={!creatingCourse}
+                  />
+                </View>
+                <View style={styles.flexLarge}>
+                  <FormInput
+                    label="Course name *"
+                    placeholder="e.g., Bachelor of Computer Applications"
+                    value={newCourseName}
+                    onChangeText={setNewCourseName}
+                    editable={!creatingCourse}
+                  />
+                </View>
+              </View>
+              <FormInput
+                label="Description (optional)"
+                placeholder="Short summary of the degree program..."
+                value={newCourseDesc}
+                onChangeText={setNewCourseDesc}
+                editable={!creatingCourse}
+              />
+              <PrimaryButton
+                label="Add Course"
+                icon="add-circle-outline"
+                onPress={handleCreateCourse}
+                loading={creatingCourse}
+              />
+            </View>
+
+            <View style={styles.listGap}>
+              {courses.map((course) => {
+                const subjCount = subjects.filter((s) => s.course_id === course.id).length;
+                const userCount = profiles.filter((p) => p.course_id === course.id).length;
+                return (
+                  <View
+                    key={course.id}
+                    style={[
+                      styles.itemCard,
+                      { backgroundColor: palette.surface, borderColor: palette.border },
+                    ]}>
+                    <View style={styles.itemContent}>
+                      <View style={styles.itemTopBadges}>
+                        <View style={[styles.codePill, { backgroundColor: palette.accentSoft }]}>
+                          <Text style={[styles.codePillText, { color: palette.accent }]}>
+                            {course.code}
+                          </Text>
+                        </View>
+                        <View style={[styles.metaBadge, { backgroundColor: palette.surfaceMuted }]}>
+                          <Text style={[styles.metaBadgeText, { color: palette.textSecondary }]}>
+                            {subjCount} {subjCount === 1 ? 'subject' : 'subjects'}
+                          </Text>
+                        </View>
+                        <View style={[styles.metaBadge, { backgroundColor: palette.surfaceMuted }]}>
+                          <Text style={[styles.metaBadgeText, { color: palette.textSecondary }]}>
+                            {userCount} {userCount === 1 ? 'student' : 'students'}
+                          </Text>
+                        </View>
+                      </View>
+                      <Text style={[styles.itemTitle, { color: palette.text }]}>{course.name}</Text>
+                      {course.description ? (
+                        <Text style={[styles.yearMeta, { color: palette.textMuted }]}>
+                          {course.description}
+                        </Text>
+                      ) : null}
+                    </View>
+                    <Pressable
+                      onPress={() => handleDeleteCourse(course)}
+                      disabled={deletingCourseId === course.id}
+                      accessibilityLabel={`Delete ${course.code}`}
+                      style={[styles.iconDeleteBtn, { backgroundColor: palette.dangerSoft }]}>
+                      {deletingCourseId === course.id ? (
+                        <ActivityIndicator size="small" color={palette.danger} />
+                      ) : (
+                        <Ionicons name="trash-outline" size={18} color={palette.danger} />
+                      )}
+                    </Pressable>
+                  </View>
+                );
+              })}
+            </View>
+          </View>
         ) : section === 'subjects' ? (
           <View style={styles.sectionGap}>
             <View
@@ -669,6 +959,35 @@ export default function AdminScreen() {
                 { backgroundColor: palette.surface, borderColor: palette.border },
               ]}>
               <Text style={[styles.cardTitle, { color: palette.text }]}>Create New Subject</Text>
+
+              <View style={styles.fieldGroup}>
+                <Text style={[styles.fieldLabel, { color: palette.textSecondary }]}>Course *</Text>
+                <View style={styles.chipGrid}>
+                  {courses.map((c) => {
+                    const selected = newSubjCourseId === c.id;
+                    return (
+                      <Pressable
+                        key={c.id}
+                        onPress={() => setNewSubjCourseId(c.id)}
+                        style={[
+                          styles.chip,
+                          {
+                            backgroundColor: selected ? palette.accentSoft : palette.background,
+                            borderColor: selected ? palette.accent : palette.border,
+                          },
+                        ]}>
+                        <Text
+                          style={[
+                            styles.chipText,
+                            { color: selected ? palette.accent : palette.textSecondary },
+                          ]}>
+                          {c.code}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
 
               <View style={styles.fieldGroup}>
                 <Text style={[styles.fieldLabel, { color: palette.textSecondary }]}>
@@ -792,6 +1111,59 @@ export default function AdminScreen() {
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={styles.filterRow}>
               <Pressable
+                onPress={() => setSubjectCourseFilter('all')}
+                style={[
+                  styles.filterChip,
+                  {
+                    backgroundColor:
+                      subjectCourseFilter === 'all' ? palette.accent : palette.surface,
+                    borderColor:
+                      subjectCourseFilter === 'all' ? palette.accent : palette.border,
+                  },
+                ]}>
+                <Text
+                  style={[
+                    styles.filterChipText,
+                    {
+                      color:
+                        subjectCourseFilter === 'all'
+                          ? palette.primaryText
+                          : palette.textSecondary,
+                    },
+                  ]}>
+                  All Courses
+                </Text>
+              </Pressable>
+              {courses.map((c) => {
+                const active = subjectCourseFilter === c.id;
+                return (
+                  <Pressable
+                    key={c.id}
+                    onPress={() => setSubjectCourseFilter(c.id)}
+                    style={[
+                      styles.filterChip,
+                      {
+                        backgroundColor: active ? palette.accent : palette.surface,
+                        borderColor: active ? palette.accent : palette.border,
+                      },
+                    ]}>
+                    <Text
+                      style={[
+                        styles.filterChipText,
+                        { color: active ? palette.primaryText : palette.textSecondary },
+                      ]}>
+                      {c.code}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.filterRow}>
+              <Pressable
                 onPress={() => setSubjectYearFilter('all')}
                 style={[
                   styles.filterChip,
@@ -807,15 +1179,16 @@ export default function AdminScreen() {
                     styles.filterChipText,
                     {
                       color:
-                        subjectYearFilter === 'all' ? palette.primaryText : palette.textSecondary,
+                        subjectYearFilter === 'all'
+                          ? palette.primaryText
+                          : palette.textSecondary,
                     },
                   ]}>
-                  All ({subjects.length})
+                  All Years ({filteredSubjects.length})
                 </Text>
               </Pressable>
               {years.map((y) => {
                 const active = subjectYearFilter === y.id;
-                const count = subjects.filter((s) => s.year_id === y.id).length;
                 return (
                   <Pressable
                     key={y.id}
@@ -832,7 +1205,7 @@ export default function AdminScreen() {
                         styles.filterChipText,
                         { color: active ? palette.primaryText : palette.textSecondary },
                       ]}>
-                      {y.name} ({count})
+                      {y.name}
                     </Text>
                   </Pressable>
                 );
@@ -851,6 +1224,7 @@ export default function AdminScreen() {
             ) : (
               <View style={styles.listGap}>
                 {filteredSubjects.map((subj) => {
+                  const courseCode = subj.course_id ? coursesById[subj.course_id]?.code : null;
                   const yearLabel = yearsById[subj.year_id]?.name ?? 'Year';
                   const batchLabel = subj.batch_id
                     ? batchesById[subj.batch_id]?.name ?? 'Batch'
@@ -869,15 +1243,20 @@ export default function AdminScreen() {
                               {subj.code}
                             </Text>
                           </View>
-                          <View
-                            style={[styles.metaBadge, { backgroundColor: palette.surfaceMuted }]}>
+                          {courseCode ? (
+                            <View style={[styles.metaBadge, { backgroundColor: palette.accentSoft }]}>
+                              <Text style={[styles.metaBadgeText, { color: palette.accent }]}>
+                                {courseCode}
+                              </Text>
+                            </View>
+                          ) : null}
+                          <View style={[styles.metaBadge, { backgroundColor: palette.surfaceMuted }]}>
                             <Text style={[styles.metaBadgeText, { color: palette.textSecondary }]}>
                               {yearLabel}
                             </Text>
                           </View>
-                          <View
-                            style={[styles.metaBadge, { backgroundColor: palette.accentSoft }]}>
-                            <Text style={[styles.metaBadgeText, { color: palette.accent }]}>
+                          <View style={[styles.metaBadge, { backgroundColor: palette.surfaceMuted }]}>
+                            <Text style={[styles.metaBadgeText, { color: palette.textSecondary }]}>
                               {batchLabel}
                             </Text>
                           </View>
@@ -888,10 +1267,7 @@ export default function AdminScreen() {
                         onPress={() => handleDeleteSubject(subj)}
                         disabled={deletingSubjectId === subj.id}
                         accessibilityLabel={`Delete ${subj.code}`}
-                        style={[
-                          styles.iconDeleteBtn,
-                          { backgroundColor: palette.dangerSoft },
-                        ]}>
+                        style={[styles.iconDeleteBtn, { backgroundColor: palette.dangerSoft }]}>
                         {deletingSubjectId === subj.id ? (
                           <ActivityIndicator size="small" color={palette.danger} />
                         ) : (
@@ -954,8 +1330,7 @@ export default function AdminScreen() {
                     ]}>
                     <View style={styles.yearHeaderRow}>
                       <View style={styles.yearTitleGroup}>
-                        <View
-                          style={[styles.orderBadge, { backgroundColor: palette.primarySoft }]}>
+                        <View style={[styles.orderBadge, { backgroundColor: palette.primarySoft }]}>
                           <Text style={[styles.orderBadgeText, { color: palette.primary }]}>
                             #{year.sort_order}
                           </Text>
@@ -974,10 +1349,7 @@ export default function AdminScreen() {
                         onPress={() => handleDeleteYear(year)}
                         disabled={deletingYearId === year.id}
                         accessibilityLabel={`Delete ${year.name}`}
-                        style={[
-                          styles.iconDeleteBtn,
-                          { backgroundColor: palette.dangerSoft },
-                        ]}>
+                        style={[styles.iconDeleteBtn, { backgroundColor: palette.dangerSoft }]}>
                         {deletingYearId === year.id ? (
                           <ActivityIndicator size="small" color={palette.danger} />
                         ) : (
@@ -1074,7 +1446,7 @@ export default function AdminScreen() {
               <TextInput
                 value={userSearch}
                 onChangeText={setUserSearch}
-                placeholder="Search users by name, email, or role..."
+                placeholder="Search users by name, email, role, or course..."
                 placeholderTextColor={palette.textMuted}
                 style={[styles.searchInput, { color: palette.text }]}
                 autoCapitalize="none"
@@ -1092,6 +1464,7 @@ export default function AdminScreen() {
                 const isEditing = editingUid === row.firebase_uid;
                 const nextYear =
                   row.role === 'student' ? getNextYearForStudent(row.year_id) : null;
+                const currentCourseCode = row.course_id ? coursesById[row.course_id]?.code : null;
                 const currentYearLabel = row.year_id ? yearsById[row.year_id]?.name : null;
                 const currentBatchLabel = row.batch_id ? batchesById[row.batch_id]?.name : null;
                 const draftBatches = draftYearId ? (batchesByYear[draftYearId] ?? []) : [];
@@ -1122,13 +1495,10 @@ export default function AdminScreen() {
                           <RoleBadge role={row.role} />
                           {row.role === 'student' ? (
                             <View
-                              style={[
-                                styles.metaBadge,
-                                { backgroundColor: palette.surfaceMuted },
-                              ]}>
-                              <Text
-                                style={[styles.metaBadgeText, { color: palette.textSecondary }]}>
-                                {currentYearLabel ?? 'No Year'} · {currentBatchLabel ?? 'No Batch'}
+                              style={[styles.metaBadge, { backgroundColor: palette.surfaceMuted }]}>
+                              <Text style={[styles.metaBadgeText, { color: palette.textSecondary }]}>
+                                {currentCourseCode ?? 'No Course'} · {currentYearLabel ?? 'No Year'}{' '}
+                                · {currentBatchLabel ?? 'No Batch'}
                               </Text>
                             </View>
                           ) : null}
@@ -1237,6 +1607,43 @@ export default function AdminScreen() {
 
                         {draftRole === 'student' ? (
                           <>
+                            <View style={styles.fieldGroup}>
+                              <Text style={[styles.fieldLabel, { color: palette.textSecondary }]}>
+                                Course
+                              </Text>
+                              <View style={styles.chipGrid}>
+                                {courses.map((c) => {
+                                  const selected = draftCourseId === c.id;
+                                  return (
+                                    <Pressable
+                                      key={c.id}
+                                      onPress={() => setDraftCourseId(c.id)}
+                                      style={[
+                                        styles.chip,
+                                        {
+                                          backgroundColor: selected
+                                            ? palette.accentSoft
+                                            : palette.surface,
+                                          borderColor: selected ? palette.accent : palette.border,
+                                        },
+                                      ]}>
+                                      <Text
+                                        style={[
+                                          styles.chipText,
+                                          {
+                                            color: selected
+                                              ? palette.accent
+                                              : palette.textSecondary,
+                                          },
+                                        ]}>
+                                        {c.code}
+                                      </Text>
+                                    </Pressable>
+                                  );
+                                })}
+                              </View>
+                            </View>
+
                             <View style={styles.fieldGroup}>
                               <Text style={[styles.fieldLabel, { color: palette.textSecondary }]}>
                                 Academic year
@@ -1352,10 +1759,7 @@ const styles = StyleSheet.create({
   fullWidth: { width: '100%' },
   flexSmall: { flex: 1, minWidth: 110 },
   flexLarge: { flex: 2, minWidth: 180 },
-  scrollContent: {
-    padding: 16,
-    paddingBottom: 36,
-  },
+  scrollContent: { padding: 16, paddingBottom: 36 },
   container: {
     width: '100%',
     maxWidth: 960,
@@ -1416,14 +1820,13 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   segmentBtn: {
-    flex: 1,
     minHeight: 40,
     borderRadius: 10,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 5,
-    paddingHorizontal: 6,
+    gap: 6,
+    paddingHorizontal: 12,
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.06,
     shadowRadius: 6,
@@ -1432,39 +1835,24 @@ const styles = StyleSheet.create({
   segmentText: { fontSize: 12, fontWeight: '700' },
   sectionGap: { gap: 14 },
   listGap: { gap: 10 },
-  card: {
-    borderRadius: 16,
-    borderWidth: 1,
-    padding: 16,
-    gap: 14,
+  card: { borderRadius: 16, borderWidth: 1, padding: 16, gap: 14 },
+  settingsHeader: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  settingsIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   cardTitle: { fontSize: 16, fontWeight: '700' },
   fieldGroup: { gap: 7 },
   fieldLabel: { fontSize: 13, fontWeight: '600' },
-  twoColRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 10,
-  },
-  chipGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  chip: {
-    paddingHorizontal: 11,
-    paddingVertical: 8,
-    borderRadius: 10,
-    borderWidth: 1,
-  },
+  twoColRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  chipGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  chip: { paddingHorizontal: 11, paddingVertical: 8, borderRadius: 10, borderWidth: 1 },
   chipText: { fontSize: 13, fontWeight: '600' },
   filterRow: { gap: 8, paddingVertical: 2 },
-  filterChip: {
-    paddingHorizontal: 13,
-    paddingVertical: 8,
-    borderRadius: 999,
-    borderWidth: 1,
-  },
+  filterChip: { paddingHorizontal: 13, paddingVertical: 8, borderRadius: 999, borderWidth: 1 },
   filterChipText: { fontSize: 12, fontWeight: '700' },
   itemCard: {
     flexDirection: 'row',
@@ -1475,12 +1863,7 @@ const styles = StyleSheet.create({
     padding: 14,
   },
   itemContent: { flex: 1, gap: 6 },
-  itemTopBadges: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: 6,
-  },
+  itemTopBadges: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 },
   codePill: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 7 },
   codePillText: { fontSize: 11, fontWeight: '800', letterSpacing: 0.3 },
   metaBadge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999 },
@@ -1499,25 +1882,12 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 10,
   },
-  yearTitleGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    flex: 1,
-  },
-  orderBadge: {
-    paddingHorizontal: 9,
-    paddingVertical: 5,
-    borderRadius: 9,
-  },
+  yearTitleGroup: { flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 },
+  orderBadge: { paddingHorizontal: 9, paddingVertical: 5, borderRadius: 9 },
   orderBadgeText: { fontSize: 13, fontWeight: '800' },
   yearTitle: { fontSize: 16, fontWeight: '700' },
   yearMeta: { fontSize: 12, marginTop: 1 },
-  batchChipList: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
+  batchChipList: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   batchChip: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1528,11 +1898,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   batchChipText: { fontSize: 13, fontWeight: '600' },
-  inlineAddRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
+  inlineAddRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   inlineInput: {
     flex: 1,
     minHeight: 42,
@@ -1567,11 +1933,7 @@ const styles = StyleSheet.create({
     paddingVertical: Platform.OS === 'ios' ? 11 : 9,
     ...(Platform.OS === 'web' ? ({ outlineStyle: 'none' } as object) : {}),
   },
-  userHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
+  userHeader: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   avatar: {
     width: 44,
     height: 44,
@@ -1588,11 +1950,7 @@ const styles = StyleSheet.create({
     gap: 6,
     marginTop: 4,
   },
-  userActionsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
+  userActionsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   smallActionBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1603,12 +1961,7 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
   },
   smallActionText: { fontSize: 12, fontWeight: '700' },
-  editorPanel: {
-    borderRadius: 12,
-    borderWidth: 1,
-    padding: 13,
-    gap: 12,
-  },
+  editorPanel: { borderRadius: 12, borderWidth: 1, padding: 13, gap: 12 },
   stateCard: {
     borderRadius: 16,
     borderWidth: 1,

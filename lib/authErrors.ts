@@ -23,6 +23,15 @@ export function getFirebaseAuthErrorMessage(error: unknown): string {
       return 'This account has been disabled. Contact an administrator.';
     case 'auth/missing-email':
       return 'Please enter your email address first.';
+    case 'auth/popup-closed-by-user':
+    case 'auth/cancelled-popup-request':
+      return 'Google sign-in popup was closed before completing.';
+    case 'auth/popup-blocked':
+      return 'Browser blocked the sign-in popup. Please allow popups for this site and try again.';
+    case 'auth/account-exists-with-different-credential':
+      return 'An account already exists with this email using a different sign-in method.';
+    case 'auth/unauthorized-domain':
+      return 'This domain is not authorized in Firebase Authentication settings.';
     default:
       if (error instanceof Error && error.message.trim().length > 0) {
         return error.message;

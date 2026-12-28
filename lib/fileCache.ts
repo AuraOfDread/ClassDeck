@@ -75,6 +75,58 @@ export function removeCachedMaterial(materialId: string, fileName: string): void
   }
 }
 
+export interface OfflineCacheStats {
+  fileCount: number;
+  totalBytes: number;
+}
+
+export function getOfflineCacheStats(): OfflineCacheStats {
+  if (Platform.OS === 'web') {
+    return { fileCount: 0, totalBytes: 0 };
+  }
+  try {
+    const dir = new Directory(Paths.cache, CACHE_SUBDIR);
+    if (!dir.exists) {
+      return { fileCount: 0, totalBytes: 0 };
+    }
+    const entries = dir.list();
+    let fileCount = 0;
+    let totalBytes = 0;
+    for (const entry of entries) {
+      if (entry instanceof File && entry.exists) {
+        fileCount += 1;
+        totalBytes += entry.size > 0 ? entry.size : 0;
+      }
+    }
+    return { fileCount, totalBytes };
+  } catch {
+    return { fileCount: 0, totalBytes: 0 };
+  }
+}
+
+export function clearOfflineCache(): { deletedCount: number } {
+  if (Platform.OS === 'web') {
+    return { deletedCount: 0 };
+  }
+  try {
+    const dir = new Directory(Paths.cache, CACHE_SUBDIR);
+    if (!dir.exists) {
+      return { deletedCount: 0 };
+    }
+    const entries = dir.list();
+    let deletedCount = 0;
+    for (const entry of entries) {
+      if (entry instanceof File && entry.exists) {
+        entry.delete();
+        deletedCount += 1;
+      }
+    }
+    return { deletedCount };
+  } catch {
+    return { deletedCount: 0 };
+  }
+}
+
 export async function incrementDownloadCount(materialId: string): Promise<number | null> {
   try {
     const { data: currentRow, error: fetchError } = await supabase

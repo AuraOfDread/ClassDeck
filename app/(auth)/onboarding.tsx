@@ -11,9 +11,10 @@ import {
   usePalette,
 } from '@/components/AcademicUI';
 import { useAuth } from '@/context/AuthContext';
+import { fetchCourses, getFacultyInviteCode } from '@/lib/courses';
 import { getRoleDescription, getRoleMeta } from '@/lib/profile';
 import { supabase } from '@/lib/supabase';
-import type { AcademicYear, Batch, UserRole } from '@/types/database';
+import type { AcademicYear, Batch, Course, UserRole } from '@/types/database';
 
 const ROLES: UserRole[] = ['student', 'faculty', 'admin'];
 
@@ -23,15 +24,24 @@ export default function OnboardingScreen() {
 
   const [fullName, setFullName] = useState(profile?.full_name ?? user?.displayName ?? '');
   const [role, setRole] = useState<UserRole>(profile?.role ?? 'student');
+  const [facultyAccessCode, setFacultyAccessCode] = useState('');
+
+  const [courses, setCourses] = useState<Course[]>([]);
   const [years, setYears] = useState<AcademicYear[]>([]);
   const [batches, setBatches] = useState<Batch[]>([]);
+  const [selectedCourseId, setSelectedCourseId] = useState<string | null>(
+    profile?.course_id ?? null
+  );
   const [selectedYearId, setSelectedYearId] = useState<string | null>(profile?.year_id ?? null);
   const [selectedBatchId, setSelectedBatchId] = useState<string | null>(profile?.batch_id ?? null);
 
+  const [loadingCourses, setLoadingCourses] = useState(false);
   const [loadingYears, setLoadingYears] = useState(false);
   const [loadingBatches, setLoadingBatches] = useState(false);
+  const [coursesError, setCoursesError] = useState<string | null>(null);
   const [yearsError, setYearsError] = useState<string | null>(null);
   const [batchesError, setBatchesError] = useState<string | null>(null);
+
   const [submitting, setSubmitting] = useState(false);
   const [retryingProfile, setRetryingProfile] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
@@ -41,10 +51,25 @@ export default function OnboardingScreen() {
     if (profile) {
       setFullName((current) => current || profile.full_name || '');
       setRole(profile.role);
+      setSelectedCourseId((current) => current ?? profile.course_id);
       setSelectedYearId((current) => current ?? profile.year_id);
       setSelectedBatchId((current) => current ?? profile.batch_id);
     }
   }, [profile]);
+
+  const loadCourses = useCallback(async () => {
+    setLoadingCourses(true);
+    setCoursesError(null);
+    try {
+      const list = await fetchCourses();
+      setCourses(list);
+    } catch (err) {
+      setCoursesError(err instanceof Error ? err.message : 'Could not load courses.');
+      setCourses([]);
+    } finally {
+      setLoadingCourses(false);
+    }
+  }, []);
 
   const loadAcademicYears = useCallback(async () => {
     setLoadingYears(true);
@@ -62,8 +87,7 @@ export default function OnboardingScreen() {
         return;
       }
 
-      const list = (data as AcademicYear[] | null) ?? [];
-      setYears(list);
+      setYears((data as AcademicYear[] | null) ?? []);
     } catch (err) {
       setYearsError(err instanceof Error ? err.message : 'Could not load academic years.');
       setYears([]);
@@ -100,8 +124,9 @@ export default function OnboardingScreen() {
   }, []);
 
   useEffect(() => {
+    loadCourses();
     loadAcademicYears();
-  }, [loadAcademicYears]);
+  }, [loadAcademicYears, loadCourses]);
 
   useEffect(() => {
     if (role !== 'student' || !selectedYearId) {
@@ -153,24 +178,45 @@ export default function OnboardingScreen() {
       return;
     }
 
-    if (role === 'student' && !selectedYearId) {
-      setErrorMessage('Please select your academic year.');
-      return;
-    }
-
-    if (role === 'student' && !selectedBatchId) {
-      setErrorMessage('Please select your batch.');
-      return;
+    if (role === 'student') {
+      if (!selectedCourseId) {
+        setErrorMessage('Please select your course (e.g., BCA, BBA, BCom).');
+        return;
+      }
+      if (!selectedYearId) {
+        setErrorMessage('Please select your academic year.');
+        return;
+      }
+      if (!selectedBatchId) {
+        setErrorMessage('Please select your batch.');
+        return;
+      }
     }
 
     setSubmitting(true);
     try {
+      if (role === 'faculty') {
+        const enteredCode = facultyAccessCode.trim();
+        if (!enteredCode) {
+          setErrorMessage('Please enter the Faculty Access Code to continue as faculty.');
+          setSubmitting(false);
+          return;
+        }
+        const expectedCode = await getFacultyInviteCode();
+        if (enteredCode.toUpperCase() !== expectedCode.toUpperCase()) {
+          setErrorMessage('Invalid Faculty Access Code. Please verify the code and try again.');
+          setSubmitting(false);
+          return;
+        }
+      }
+
       const { error } = await supabase.from('profiles').upsert(
         {
           firebase_uid: user.uid,
           email: user.email ?? '',
           full_name: trimmedName,
           role,
+          course_id: role === 'student' ? selectedCourseId : null,
           year_id: role === 'student' ? selectedYearId : null,
           batch_id: role === 'student' ? selectedBatchId : null,
         },
@@ -198,7 +244,7 @@ export default function OnboardingScreen() {
   return (
     <AuthShell
       title="Set up your profile"
-      subtitle="Tell us your name and role so ClassDeck can tailor your study materials."
+      subtitle="Choose your role and academic group so ClassDeck shows the right subjects and materials."
       icon="id-card-outline"
       footer={
         <Pressable
@@ -251,7 +297,10 @@ export default function OnboardingScreen() {
             return (
               <Pressable
                 key={item}
-                onPress={() => setRole(item)}
+                onPress={() => {
+                  setErrorMessage(null);
+                  setRole(item);
+                }}
                 disabled={submitting}
                 accessibilityRole="radio"
                 accessibilityState={{ selected }}
@@ -286,6 +335,21 @@ export default function OnboardingScreen() {
       {role === 'student' ? (
         <>
           <AcademicPicker
+            label="Course"
+            options={courses.map((c) => ({ id: c.id, label: `${c.code} · ${c.name}` }))}
+            selectedId={selectedCourseId}
+            onSelect={(id) => {
+              setErrorMessage(null);
+              setSelectedCourseId(id);
+            }}
+            loading={loadingCourses}
+            error={coursesError}
+            onRetry={loadCourses}
+            emptyText="No courses found in Supabase yet."
+            disabled={submitting}
+          />
+
+          <AcademicPicker
             label="Academic year"
             options={years.map((y) => ({ id: y.id, label: y.name }))}
             selectedId={selectedYearId}
@@ -317,14 +381,33 @@ export default function OnboardingScreen() {
             disabled={submitting || !selectedYearId}
           />
         </>
+      ) : role === 'faculty' ? (
+        <View style={styles.facultyCodeWrap}>
+          <FormInput
+            label="Faculty Access Code"
+            icon="key-outline"
+            placeholder="Enter faculty invite code"
+            value={facultyAccessCode}
+            onChangeText={(val) => {
+              setErrorMessage(null);
+              setFacultyAccessCode(val);
+            }}
+            autoCapitalize="characters"
+            autoCorrect={false}
+            editable={!submitting}
+          />
+          <Text style={[styles.demoHint, { color: palette.textMuted }]}>
+            Demo code: FACULTY2026
+          </Text>
+          <InlineBanner
+            tone="info"
+            message="After onboarding, you can join or create Course Groups (BCA, BBA, BCom, etc.) from Profile or your Dashboard."
+          />
+        </View>
       ) : (
         <InlineBanner
           tone="info"
-          message={
-            role === 'faculty'
-              ? 'Faculty accounts can access all academic years and batches and unlock the Upload tab.'
-              : 'Admin mode is enabled for demo testing with full access across ClassDeck.'
-          }
+          message="Admin mode is enabled for demo testing with full access across ClassDeck."
         />
       )}
 
@@ -378,6 +461,15 @@ const styles = StyleSheet.create({
   roleDesc: {
     fontSize: 12,
     lineHeight: 16,
+  },
+  facultyCodeWrap: {
+    gap: 8,
+  },
+  demoHint: {
+    fontSize: 12,
+    fontWeight: '500',
+    marginTop: -2,
+    marginLeft: 2,
   },
   signOutLink: {
     flexDirection: 'row',

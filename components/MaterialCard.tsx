@@ -27,6 +27,9 @@ interface MaterialCardProps {
   cached?: boolean;
   opening?: boolean;
   onOpen: () => void;
+  canPin?: boolean;
+  pinning?: boolean;
+  onTogglePin?: () => void;
   canEdit?: boolean;
   onEdit?: () => void;
   canDelete?: boolean;
@@ -44,6 +47,9 @@ export function MaterialCard({
   cached = false,
   opening = false,
   onOpen,
+  canPin = false,
+  pinning = false,
+  onTogglePin,
   canEdit = false,
   onEdit,
   canDelete = false,
@@ -79,7 +85,8 @@ export function MaterialCard({
         styles.card,
         {
           backgroundColor: palette.surface,
-          borderColor: palette.border,
+          borderColor: material.is_pinned ? palette.warning : palette.border,
+          borderWidth: material.is_pinned ? 1.5 : 1,
           shadowColor: palette.shadow,
         },
       ]}>
@@ -90,6 +97,13 @@ export function MaterialCard({
 
         <View style={styles.titleBlock}>
           <View style={styles.badgesRow}>
+            {material.is_pinned ? (
+              <View style={[styles.pill, { backgroundColor: palette.warningSoft }]}>
+                <Ionicons name="pin" size={11} color={palette.warning} />
+                <Text style={[styles.pillText, { color: palette.warning }]}>Pinned</Text>
+              </View>
+            ) : null}
+
             <View style={[styles.pill, { backgroundColor: category.bg }]}>
               <Text style={[styles.pillText, { color: category.color }]}>{category.label}</Text>
             </View>
@@ -222,6 +236,35 @@ export function MaterialCard({
             {openButtonLabel}
           </Text>
         </Pressable>
+
+        {canPin && onTogglePin ? (
+          <Pressable
+            onPress={onTogglePin}
+            disabled={pinning || deleting || opening}
+            accessibilityRole="button"
+            accessibilityLabel={material.is_pinned ? 'Unpin material' : 'Pin material'}
+            style={({ pressed }) => [
+              styles.pinBtn,
+              {
+                backgroundColor: material.is_pinned ? palette.warningSoft : palette.surfaceMuted,
+                borderColor: material.is_pinned ? palette.warning : palette.borderStrong,
+                opacity: pinning || deleting || opening ? 0.6 : pressed ? 0.82 : 1,
+              },
+            ]}>
+            {pinning ? (
+              <ActivityIndicator
+                size="small"
+                color={material.is_pinned ? palette.warning : palette.text}
+              />
+            ) : (
+              <Ionicons
+                name={material.is_pinned ? 'pin' : 'pin-outline'}
+                size={16}
+                color={material.is_pinned ? palette.warning : palette.text}
+              />
+            )}
+          </Pressable>
+        ) : null}
 
         {canEdit && onEdit ? (
           <Pressable
@@ -381,10 +424,12 @@ const styles = StyleSheet.create({
   actionsRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    flexWrap: 'wrap',
+    gap: 8,
   },
   openBtn: {
     flex: 1,
+    minWidth: 110,
     minHeight: 42,
     borderRadius: 11,
     flexDirection: 'row',
@@ -396,6 +441,14 @@ const styles = StyleSheet.create({
   openBtnText: {
     fontSize: 14,
     fontWeight: '700',
+  },
+  pinBtn: {
+    width: 42,
+    minHeight: 42,
+    borderRadius: 11,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   editBtn: {
     minHeight: 42,

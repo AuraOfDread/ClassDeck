@@ -7,6 +7,28 @@ export type MaterialCategory =
   | 'syllabus'
   | 'slides';
 
+export interface Course {
+  id: string;
+  code: string;
+  name: string;
+  description: string | null;
+  created_by: string | null;
+  created_at?: string;
+}
+
+export interface FacultyCourse {
+  id: string;
+  faculty_uid: string;
+  course_id: string;
+  created_at?: string;
+}
+
+export interface AppSetting {
+  key: string;
+  value: string;
+  updated_at?: string;
+}
+
 export interface AcademicYear {
   id: string;
   name: string;
@@ -24,6 +46,7 @@ export interface Profile {
   email: string;
   full_name: string;
   role: UserRole;
+  course_id: string | null;
   year_id: string | null;
   batch_id: string | null;
   created_at?: string;
@@ -31,6 +54,7 @@ export interface Profile {
 
 export interface Subject {
   id: string;
+  course_id: string | null;
   year_id: string;
   batch_id: string | null;
   code: string;
@@ -53,6 +77,7 @@ export interface Material {
   file_type: string | null;
   file_size_bytes: number | null;
   download_count: number;
+  is_pinned: boolean;
   created_at?: string;
 }
 
@@ -67,6 +92,7 @@ export interface Notification {
   id: string;
   title: string;
   body: string;
+  course_id: string | null;
   year_id: string | null;
   batch_id: string | null;
   subject_id: string | null;
@@ -75,7 +101,10 @@ export interface Notification {
   created_at: string;
 }
 
-export type SubjectSummary = Pick<Subject, 'id' | 'year_id' | 'batch_id' | 'code' | 'name'>;
+export type SubjectSummary = Pick<
+  Subject,
+  'id' | 'course_id' | 'year_id' | 'batch_id' | 'code' | 'name'
+>;
 
 export interface MaterialWithSubject extends Material {
   subjects?: SubjectSummary | null;
@@ -88,6 +117,87 @@ export interface BookmarkWithMaterial extends Bookmark {
 export type Database = {
   public: {
     Tables: {
+      courses: {
+        Row: {
+          id: string;
+          code: string;
+          name: string;
+          description: string | null;
+          created_by: string | null;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          code: string;
+          name: string;
+          description?: string | null;
+          created_by?: string | null;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          code?: string;
+          name?: string;
+          description?: string | null;
+          created_by?: string | null;
+          created_at?: string;
+        };
+        Relationships: [];
+      };
+      faculty_courses: {
+        Row: {
+          id: string;
+          faculty_uid: string;
+          course_id: string;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          faculty_uid: string;
+          course_id: string;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          faculty_uid?: string;
+          course_id?: string;
+          created_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'faculty_courses_faculty_uid_fkey';
+            columns: ['faculty_uid'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['firebase_uid'];
+          },
+          {
+            foreignKeyName: 'faculty_courses_course_id_fkey';
+            columns: ['course_id'];
+            isOneToOne: false;
+            referencedRelation: 'courses';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+      app_settings: {
+        Row: {
+          key: string;
+          value: string;
+          updated_at: string;
+        };
+        Insert: {
+          key: string;
+          value: string;
+          updated_at?: string;
+        };
+        Update: {
+          key?: string;
+          value?: string;
+          updated_at?: string;
+        };
+        Relationships: [];
+      };
       academic_years: {
         Row: {
           id: string;
@@ -138,6 +248,7 @@ export type Database = {
           email: string;
           full_name: string;
           role: UserRole;
+          course_id: string | null;
           year_id: string | null;
           batch_id: string | null;
           created_at: string;
@@ -147,6 +258,7 @@ export type Database = {
           email: string;
           full_name: string;
           role: UserRole;
+          course_id?: string | null;
           year_id?: string | null;
           batch_id?: string | null;
           created_at?: string;
@@ -156,11 +268,19 @@ export type Database = {
           email?: string;
           full_name?: string;
           role?: UserRole;
+          course_id?: string | null;
           year_id?: string | null;
           batch_id?: string | null;
           created_at?: string;
         };
         Relationships: [
+          {
+            foreignKeyName: 'profiles_course_id_fkey';
+            columns: ['course_id'];
+            isOneToOne: false;
+            referencedRelation: 'courses';
+            referencedColumns: ['id'];
+          },
           {
             foreignKeyName: 'profiles_year_id_fkey';
             columns: ['year_id'];
@@ -180,6 +300,7 @@ export type Database = {
       subjects: {
         Row: {
           id: string;
+          course_id: string | null;
           year_id: string;
           batch_id: string | null;
           code: string;
@@ -189,6 +310,7 @@ export type Database = {
         };
         Insert: {
           id?: string;
+          course_id?: string | null;
           year_id: string;
           batch_id?: string | null;
           code: string;
@@ -198,6 +320,7 @@ export type Database = {
         };
         Update: {
           id?: string;
+          course_id?: string | null;
           year_id?: string;
           batch_id?: string | null;
           code?: string;
@@ -206,6 +329,13 @@ export type Database = {
           created_at?: string;
         };
         Relationships: [
+          {
+            foreignKeyName: 'subjects_course_id_fkey';
+            columns: ['course_id'];
+            isOneToOne: false;
+            referencedRelation: 'courses';
+            referencedColumns: ['id'];
+          },
           {
             foreignKeyName: 'subjects_year_id_fkey';
             columns: ['year_id'];
@@ -237,6 +367,7 @@ export type Database = {
           file_type: string | null;
           file_size_bytes: number | null;
           download_count: number;
+          is_pinned: boolean;
           created_at: string;
         };
         Insert: {
@@ -253,6 +384,7 @@ export type Database = {
           file_type?: string | null;
           file_size_bytes?: number | null;
           download_count?: number;
+          is_pinned?: boolean;
           created_at?: string;
         };
         Update: {
@@ -269,6 +401,7 @@ export type Database = {
           file_type?: string | null;
           file_size_bytes?: number | null;
           download_count?: number;
+          is_pinned?: boolean;
           created_at?: string;
         };
         Relationships: [
@@ -329,6 +462,7 @@ export type Database = {
           id: string;
           title: string;
           body: string;
+          course_id: string | null;
           year_id: string | null;
           batch_id: string | null;
           subject_id: string | null;
@@ -340,6 +474,7 @@ export type Database = {
           id?: string;
           title: string;
           body: string;
+          course_id?: string | null;
           year_id?: string | null;
           batch_id?: string | null;
           subject_id?: string | null;
@@ -351,6 +486,7 @@ export type Database = {
           id?: string;
           title?: string;
           body?: string;
+          course_id?: string | null;
           year_id?: string | null;
           batch_id?: string | null;
           subject_id?: string | null;
@@ -359,6 +495,13 @@ export type Database = {
           created_at?: string;
         };
         Relationships: [
+          {
+            foreignKeyName: 'notifications_course_id_fkey';
+            columns: ['course_id'];
+            isOneToOne: false;
+            referencedRelation: 'courses';
+            referencedColumns: ['id'];
+          },
           {
             foreignKeyName: 'notifications_year_id_fkey';
             columns: ['year_id'];
