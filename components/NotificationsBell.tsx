@@ -34,7 +34,7 @@ export function NotificationsBell() {
         color={unreadCount > 0 ? palette.primary : palette.text}
       />
       {unreadCount > 0 ? (
-        <View style={[styles.badge, { backgroundColor: palette.danger, borderColor: palette.surface }]}>
+        <View style={[styles.badge, { backgroundColor: '#DC2626', borderColor: palette.surface }]}>
           <Text style={styles.badgeText}>{label}</Text>
         </View>
       ) : null}
@@ -50,7 +50,6 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 14,
   },
   badge: {
     position: 'absolute',

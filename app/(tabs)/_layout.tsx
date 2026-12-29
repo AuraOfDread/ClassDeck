@@ -1,9 +1,10 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Tabs } from 'expo-router';
-import { Platform, StyleSheet } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 
 import { usePalette } from '@/components/AcademicUI';
 import { NotificationsBell } from '@/components/NotificationsBell';
+import { ThemeToggleButton } from '@/components/ThemeToggleButton';
 import { useAuth } from '@/context/AuthContext';
 
 export default function TabLayout() {
@@ -58,7 +59,12 @@ export default function TabLayout() {
         options={{
           title: 'Dashboard',
           headerTitle: 'ClassDeck',
-          headerRight: () => <NotificationsBell />,
+          headerRight: () => (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginRight: 14 }}>
+              <ThemeToggleButton />
+              <NotificationsBell />
+            </View>
+          ),
           tabBarIcon: ({ color, focused, size }) => (
             <Ionicons
               name={focused ? 'grid' : 'grid-outline'}

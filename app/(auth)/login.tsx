@@ -11,6 +11,7 @@ import {
   PrimaryButton,
   usePalette,
 } from '@/components/AcademicUI';
+import { ThemeToggleButton } from '@/components/ThemeToggleButton';
 import { useAuth } from '@/context/AuthContext';
 import { getFirebaseAuthErrorMessage } from '@/lib/authErrors';
 import { auth } from '@/lib/firebase';
@@ -93,6 +94,7 @@ export default function LoginScreen() {
       title="Welcome back"
       subtitle="Sign in to access your study materials, lecture notes, and batch resources."
       icon="library-outline"
+      headerAction={<ThemeToggleButton />}
       footer={
         <View style={styles.footerRow}>
           <Text style={[styles.footerText, { color: palette.textSecondary }]}>

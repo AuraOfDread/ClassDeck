@@ -12,6 +12,7 @@ import {
   usePalette,
 } from '@/components/AcademicUI';
 import { useAuth } from '@/context/AuthContext';
+import { useThemePreference, type ThemePreference } from '@/context/ThemeContext';
 import {
   createCourseGroup,
   fetchCourses,
@@ -28,6 +29,7 @@ import type { AcademicYear, Batch, Course } from '@/types/database';
 export default function ProfileScreen() {
   const palette = usePalette();
   const { user, profile, refreshProfile, signOut } = useAuth();
+  const { preference, resolvedScheme, setPreference } = useThemePreference();
 
   const role = profile?.role ?? 'student';
   const isStudent = role === 'student';
@@ -407,6 +409,84 @@ export default function ProfileScreen() {
         </View>
 
         {feedback ? <InlineBanner tone={feedback.tone} message={feedback.message} /> : null}
+
+        <View
+          style={[
+            styles.card,
+            {
+              backgroundColor: palette.surface,
+              borderColor: palette.border,
+              shadowColor: palette.shadow,
+            },
+          ]}>
+          <View style={styles.sectionHeader}>
+            <View style={[styles.sectionIcon, { backgroundColor: palette.primarySoft }]}>
+              <Ionicons
+                name={resolvedScheme === 'dark' ? 'moon-outline' : 'sunny-outline'}
+                size={18}
+                color={palette.primary}
+              />
+            </View>
+            <View style={styles.sectionHeaderText}>
+              <Text style={[styles.sectionTitle, { color: palette.text }]}>Appearance</Text>
+              <Text style={[styles.sectionSubtitle, { color: palette.textMuted }]}>
+                {preference === 'system'
+                  ? `Following device (${resolvedScheme === 'dark' ? 'Dark' : 'Light'})`
+                  : `Locked to ${preference === 'dark' ? 'Dark' : 'Light'} mode`}
+              </Text>
+            </View>
+          </View>
+
+          <View
+            style={[
+              styles.themeSegmented,
+              { backgroundColor: palette.surfaceMuted, borderColor: palette.border },
+            ]}>
+            {(
+              [
+                { key: 'system', label: 'System', icon: 'phone-portrait-outline' },
+                { key: 'light', label: 'Light', icon: 'sunny-outline' },
+                { key: 'dark', label: 'Dark', icon: 'moon-outline' },
+              ] as { key: ThemePreference; label: string; icon: 'phone-portrait-outline' | 'sunny-outline' | 'moon-outline' }[]
+            ).map((option) => {
+              const active = preference === option.key;
+              return (
+                <Pressable
+                  key={option.key}
+                  onPress={() => setPreference(option.key)}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected: active }}
+                  style={({ pressed }) => [
+                    styles.themeSegmentBtn,
+                    active && {
+                      backgroundColor: palette.surface,
+                      borderColor: palette.borderStrong,
+                      borderWidth: StyleSheet.hairlineWidth,
+                      shadowColor: palette.shadow,
+                      shadowOpacity: 0.08,
+                      shadowRadius: 6,
+                      shadowOffset: { width: 0, height: 2 },
+                      elevation: 1,
+                    },
+                    !active && pressed && { opacity: 0.78 },
+                  ]}>
+                  <Ionicons
+                    name={option.icon}
+                    size={16}
+                    color={active ? palette.primary : palette.textMuted}
+                  />
+                  <Text
+                    style={[
+                      styles.themeSegmentLabel,
+                      { color: active ? palette.text : palette.textSecondary },
+                    ]}>
+                    {option.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
 
         {isStudent ? (
           <View
@@ -868,4 +948,25 @@ const styles = StyleSheet.create({
   storageStatNum: { fontSize: 20, fontWeight: '800' },
   storageStatLabel: { fontSize: 12, fontWeight: '600' },
   verticalDivider: { width: StyleSheet.hairlineWidth, height: 34 },
+  themeSegmented: {
+    flexDirection: 'row',
+    padding: 4,
+    borderRadius: 13,
+    borderWidth: 1,
+    gap: 4,
+  },
+  themeSegmentBtn: {
+    flex: 1,
+    minHeight: 42,
+    borderRadius: 9,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: 8,
+  },
+  themeSegmentLabel: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
 });

@@ -47,6 +47,13 @@ function WebAutofillStyles() {
       :root {
         color-scheme: ${scheme};
       }
+      html, body {
+        background-color: ${palette.background};
+        color: ${palette.text};
+      }
+      input, textarea, select {
+        color-scheme: ${scheme};
+      }
       input:-webkit-autofill,
       input:-webkit-autofill:hover,
       input:-webkit-autofill:focus,
@@ -57,7 +64,9 @@ function WebAutofillStyles() {
       select:-webkit-autofill {
         -webkit-box-shadow: 0 0 0 1000px ${palette.background} inset !important;
         box-shadow: 0 0 0 1000px ${palette.background} inset !important;
+        background-color: ${palette.background} !important;
         -webkit-text-fill-color: ${palette.text} !important;
+        color: ${palette.text} !important;
         caret-color: ${palette.text} !important;
         transition: background-color 5000s ease-in-out 0s;
       }
@@ -75,6 +84,7 @@ interface AuthShellProps {
   title: string;
   subtitle: string;
   icon?: IconName;
+  headerAction?: ReactNode;
   children: ReactNode;
   footer?: ReactNode;
 }
@@ -83,6 +93,7 @@ export function AuthShell({
   title,
   subtitle,
   icon = 'library-outline',
+  headerAction,
   children,
   footer,
 }: AuthShellProps) {
@@ -117,15 +128,18 @@ export function AuthShell({
               },
             ]}>
             <View style={styles.brandRow}>
-              <View style={[styles.brandBadge, { backgroundColor: palette.primarySoft }]}>
-                <Ionicons name={icon} size={22} color={palette.primary} />
+              <View style={styles.brandIdentity}>
+                <View style={[styles.brandBadge, { backgroundColor: palette.primarySoft }]}>
+                  <Ionicons name={icon} size={22} color={palette.primary} />
+                </View>
+                <View>
+                  <Text style={[styles.brandName, { color: palette.text }]}>ClassDeck</Text>
+                  <Text style={[styles.brandTagline, { color: palette.textMuted }]}>
+                    Academic Study Hub
+                  </Text>
+                </View>
               </View>
-              <View>
-                <Text style={[styles.brandName, { color: palette.text }]}>ClassDeck</Text>
-                <Text style={[styles.brandTagline, { color: palette.textMuted }]}>
-                  Academic Study Hub
-                </Text>
-              </View>
+              {headerAction ? <View>{headerAction}</View> : null}
             </View>
 
             <View style={styles.authHeadingBlock}>
@@ -294,7 +308,12 @@ export function PrimaryButton({
         styles.button,
         {
           backgroundColor: pressed && !isInactive ? pressedBg : bg,
-          borderColor: variant === 'danger' ? palette.danger : palette.border,
+          borderColor:
+            variant === 'danger'
+              ? palette.danger
+              : variant === 'secondary'
+                ? palette.borderStrong
+                : palette.border,
           borderWidth: variant === 'primary' ? 0 : StyleSheet.hairlineWidth,
           opacity: isInactive ? 0.65 : pressed ? 0.92 : 1,
         },
@@ -347,8 +366,14 @@ const styles = StyleSheet.create({
   brandRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
     gap: 12,
     marginBottom: 24,
+  },
+  brandIdentity: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
   },
   brandBadge: {
     width: 44,

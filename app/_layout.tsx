@@ -16,11 +16,11 @@ import { useEffect, useMemo } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import 'react-native-reanimated';
 
-import { useColorScheme } from '@/components/useColorScheme';
 import Colors from '@/constants/Colors';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
 import { BookmarksProvider } from '@/context/BookmarksContext';
 import { NotificationsProvider } from '@/context/NotificationsContext';
+import { ThemePreferenceProvider, useThemePreference } from '@/context/ThemeContext';
 import { isProfileComplete } from '@/lib/profile';
 
 export {
@@ -50,26 +50,28 @@ export default function RootLayout() {
   }
 
   return (
-    <AuthProvider>
-      <BookmarksProvider>
-        <NotificationsProvider>
-          <RootLayoutNav />
-        </NotificationsProvider>
-      </BookmarksProvider>
-    </AuthProvider>
+    <ThemePreferenceProvider>
+      <AuthProvider>
+        <BookmarksProvider>
+          <NotificationsProvider>
+            <RootLayoutNav />
+          </NotificationsProvider>
+        </BookmarksProvider>
+      </AuthProvider>
+    </ThemePreferenceProvider>
   );
 }
 
 function RootLayoutNav() {
-  const colorScheme = useColorScheme();
-  const palette = Colors[colorScheme];
+  const { resolvedScheme } = useThemePreference();
+  const palette = Colors[resolvedScheme];
   const { user, profile, loading } = useAuth();
   const segments = useSegments();
   const router = useRouter();
   const navigationState = useRootNavigationState();
 
   const navigationTheme = useMemo(() => {
-    const base = colorScheme === 'dark' ? DarkTheme : DefaultTheme;
+    const base = resolvedScheme === 'dark' ? DarkTheme : DefaultTheme;
     return {
       ...base,
       colors: {
@@ -82,7 +84,7 @@ function RootLayoutNav() {
         notification: palette.danger,
       },
     };
-  }, [colorScheme, palette]);
+  }, [palette, resolvedScheme]);
 
   useEffect(() => {
     if (!loading) {
@@ -122,7 +124,7 @@ function RootLayoutNav() {
 
   return (
     <ThemeProvider value={navigationTheme}>
-      <StatusBar style={colorScheme === 'dark' ? 'light' : 'dark'} />
+      <StatusBar style={resolvedScheme === 'dark' ? 'light' : 'dark'} />
       <Stack screenOptions={{ headerShown: false }}>
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen name="(auth)" options={{ headerShown: false }} />
